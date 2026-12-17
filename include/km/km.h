@@ -11,6 +11,7 @@
  */
 
 #include "km/types.h"
+#include "km/config.h"
 #include "km/page.h"
 #include "km/version.h"
 

@@ -338,3 +338,79 @@ mem-lab 阶段 4 的任务：把这些限制变成显式设计选择，而不是
     改 slab，第一步会改什么契约？
 12. 当前测试里哪些只是“能跑”，哪些真正能证伪错误实现？请列出至少三个你认为
     应该补的负向测试。
+
+## 10. 内存虚拟化（终极目标）的阅读路线
+
+> 相关目标/契约/阶段 8 拆分见 [内存虚拟化](memory-virtualization.md) 和
+> [ADR 0002](adr/0002-arch-independent-memory-virtualization.md)。
+> 下面只列 avatar-next 中与二级地址翻译直接相关的入口，按问题读。
+
+### 10.1 接口形状
+
+- x86_64：`include/arch/x86_64/ept.h`、`kernel/mm/x86_64/ept.c`
+  - 每个 VM 一个 `ept_ctx_t`；空表即全 trap；
+  - EPT PTE 的 R/W/X、内存类型、2 MiB 大页、`EPTP` 编码；
+  - `map_page/map_block/map_range/lookup`、`map_lock`、`INVEPT`。
+- AArch64：`include/arch/aarch64/stage2.h`、`kernel/mm/aarch64/stage2.c`
+  - LPAE 3 级、`VTCR_EL2`/`VTTBR_EL2`、VMID；
+  - AF/S2AP/XN、软件 owner 位、`stage2_lookup/map_*/tlb_flush`。
+- RISC-V：`include/arch/riscv64/gstage.h`、`kernel/mm/riscv64/gstage.c`
+  - Sv39x4、16 KiB 根表、`hgatp`；
+  - G-stage PTE 与 Sv39 的关系、`hfence.gvma` 语义、负向 TLB 缓存。
+
+读三份实现时先抽共同语义：per-VM context、空表 trap、按需分页、块映射、
+lookup、TLB、destroy、所有权。再看每份的格式/对齐/失效差异。
+
+### 10.2 缺页路径
+
+- x86_64：`kernel/vmm/x86_64/vmx.c` 的 EPT violation 分支；
+- AArch64：`kernel/vmm/aarch64/el2_run.c` 的 Data Abort/stage-2 处理；
+- RISC-V：`kernel/vmm/riscv64/hext_run.c` 的 guest-page fault 处理；
+- 加载期显式映射：`kernel/vmm/loader/guest_mem.c`。
+
+带着这些问题读：
+
+- RAM 缺页为什么不能推进 guest PC？MMIO 模拟为什么必须推进？
+- 先判断 RAM 还是 MMIO 的顺序如果反过来，会出现什么症状？
+- `map_block()==0` 时，为什么还要 `lookup()`？误判 OOM 的后果是什么？
+- 两个 vCPU 同时缺页同一 2 MiB 块时，`map_lock` 的临界区覆盖了哪些步骤？
+- 映射完成后的 TLB flush 在哪里？那个位置一定在真正跑该 vCPU 的核上吗？
+- `nr_premap`、`nr_fault` 统计的语义是什么？有没有可能重复计数？
+- 销毁时哪些页被释放？设备 MMIO、恒等 DMA 窗口、外部 pin 页怎么区分？
+
+### 10.3 跨架构对照（提取通用语义，不复制三份实现）
+
+| 语义 | x86 EPT | AArch64 stage-2 | RISC-V G-stage |
+|---|---|---|---|
+| 根/激活 | EPTP 写 VMCS | VTTBR_EL2/VTCR_EL2 | hgatp |
+| 表项格式 | EPT R/W/X + memtype | LPAE + AF/S2AP/XN | Sv39-like |
+| 空表 | 全 trap | 全 trap | 全 trap |
+| 根对齐 | 4 KiB 表 | VTTBR 要求 | 16 KiB 根表 |
+| 常见失效 | INVEPT（当前 CPU） | TLBI（当前 VTTBR） | hfence.gvma（操作数） |
+| 大块 | PD 2 MiB | L2 2 MiB | L1 2 MiB |
+
+注意：上表是语义对照，不是可以照搬的位定义；差异必须在后端接口里表达。
+
+### 10.4 可以借鉴的与不要照抄的
+
+可以借鉴：
+
+- 空表即全 trap、按需分页、RAM/MMIO 先分类再处理；
+- per-VM 独立 context，多 VM 不共享表；
+- 缺页路径的 VM 级锁和“lookup 才是成功判据”；
+- 页内容的清零/所有权/防跨 VM 泄漏；
+- 2 MiB 块映射减少 VM-exit/EL2/HS-mode 往返；
+- 各架构 TLB 失效语义的差异和失效前必须满足的前提。
+
+不要照抄：
+
+- 三份并行模板中的大量重复编排逻辑：mem-lab 的核心应抽出架构无关的
+  区域/所有权/缺页/锁/失败语义，格式交给后端；
+- `EPT_MAX_VMS`、`EPT_MAX_PT_TABLES`、`S2_MAX_L3_TABLES` 等固定静态槽位：
+  avatar-next 是特定产品约束；库需要参数化容量或宿主提供 arena；
+- 只把“本地 INVEPT”当成跨 CPU 正确性：要先写清 vCPU 固定核/销毁前停止等
+  前提，否则库必须提供 shootdown 契约；
+- “map_block() 返回 0 就是失败”的判断：这是已修过的真实 bug，库的 API 应
+  用显式状态；
+- 只在某个 GPA 范围内猜所有权：设备恒等窗口/外部 pin 页/共享页必须由后端或
+  显式 owner 信息决定。

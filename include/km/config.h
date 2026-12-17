@@ -1,0 +1,18 @@
+/* SPDX-License-Identifier: MIT */
+
+#ifndef KM_CONFIG_H
+#define KM_CONFIG_H
+
+/*
+ * 构建期配置。
+ *
+ * 模块核心必须架构无关：页大小、物理地址宽度等宿主属性不能写死在
+ * 架构相关头或汇编里。这里先提供页大小配置；当前 x86_64 实验底座使用
+ * 默认 4 KiB，其它宿主（例如 16 KiB 页的 AArch64）可以在编译时覆盖。
+ */
+
+#ifndef KM_CONFIG_PAGE_SHIFT
+#define KM_CONFIG_PAGE_SHIFT 12U
+#endif
+
+#endif /* KM_CONFIG_H */

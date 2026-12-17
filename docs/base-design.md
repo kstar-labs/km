@@ -185,7 +185,9 @@ mem-lab/
 2. 阶段 5 再加 AP/锁/IRQ/per-CPU；
 3. 元数据 arena：v0 使用内核 BSS 内的 64 KiB 静态数组，页对齐；阶段 2 根据
    位图/buddy 元数据需求调整大小和契约；
-4. 底座代码由 AI 搭脚手架、学习者审查；学习者可替换任意部分。
+4. 底座代码由 AI 搭脚手架、学习者审查；学习者可替换任意部分；
+5. 模块核心架构无关，x86_64 只是验证宿主；架构相关页表/TLB/嵌套翻译以后端/port
+   提供（ADR 0002）；内存虚拟化是最终阶段（阶段 8）。
 
 ## 9. 实现结果（2026-12-17）
 
@@ -200,10 +202,12 @@ mem-lab/
 - `host/console.c`、`serial.c`、`panic.c`、`platform.c`、`km_host.c`：
   串口输出、panic/退出、宿主 port 实现；
 - `lib/string.c`：最小内存/字符串函数；
-- `include/km/`：`types.h`、`page.h`、`version.h`、`host.h`、`km.h`；
+- `include/km/`：`types.h`、`config.h`、`page.h`、`version.h`、`host.h`、`km.h`；
+  页大小由 `KM_CONFIG_PAGE_SHIFT` 配置（底座默认 4 KiB）；
 - `kernel/version.c`：当前唯一核心占位（证明公共头+核心可独立参与构建）；
 - `tests/test_runner.c`、`tests/base_tests.c`、`tests/qemu_harness.py`：测试协议与
-  QEMU harness。
+  QEMU harness；
+- `make check-core-independence`：核心不得 include 架构/底座/kt 私有头。
 
 ### 9.2 实测结果
 

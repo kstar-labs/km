@@ -5,27 +5,34 @@
 > `docs/avatar-next-mm-reading.md`。**当前代码和测试优先于旧文档。**
 >
 > **当前进度：阶段 0（知识地图）与阶段 1（独立底座 v0）已完成；下一步阶段 2。**
+> **最终目标：阶段 8 内存虚拟化（架构无关的 stage-2/EPT/G-stage 内存侧支持）。**
 >
-> 已确认的方向：mem-lab 独立于 task-lab/kt；实验底座自建；模块名 `km`；核心
-> 代码由学习者自己写，AI 负责知识地图、契约、测试、审查和对照分析。
+> 已确认的方向：mem-lab 独立于 task-lab/kt；实验底座自建；模块名 `km`；模块
+> **架构无关**；核心代码由学习者自己写，AI 负责知识地图、契约、测试、审查和
+> 对照分析。
 
 ## 0. 一句话目标
 
 用 x86_64 + QEMU/KVM 搭一个独立于 `kt` 的实验底座；从 boot 内存地图和物理页
 分配器开始，逐层实现页分配器、slab、虚拟内存，最终把核心做成一个可被其它裸机
-内核嵌入的内存模块 `km`（公共前缀 `km_`）。
+内核嵌入的**架构无关**内存模块 `km`（公共前缀 `km_`）。最后一个阶段（阶段 8）
+是**内存虚拟化**：为 stage-2/EPT/NPT/G-stage 提供架构无关的内存侧支持。
 
 目的不是造一个操作系统，而是把 kernel 里最容易“看起来会、实际会写错”的内存
-不变量写成代码、断言和测试。
+不变量写成代码、断言和测试；架构相关的页表格式和 CPU 指令只能出现在后端/port。
 
 ## 1. 范围与非目标
 
-### 1.1 本阶段做的
+### 1.1 主线做的（阶段 0–8）
 
 - x86_64 + QEMU/KVM 独立实验底座（boot、串口、异常、内存地图、测试协议）；
 - boot 内存地图与物理页分配器：bitmap 版本，再升级到 buddy；
 - 内核堆：slab 风格分配器，提供 `kmalloc`/`kfree` 风格接口；
 - 虚拟内存：页表、direct map、vmalloc、TLB；
+- **架构无关的核心**：公共 API、内存管理、所有权、锁、失败语义不绑定 x86；
+  页表格式/TLB/嵌套翻译通过后端/port 提供；页大小等属主属性可配置；
+- **最终阶段（阶段 8）内存虚拟化**：guest 物理内存、二级地址翻译后端、
+  按需缺页映射、TLB 失效、并发缺页与所有权；
 - 每层的契约、不变量、统计、失败路径、负向测试和压力测试；
 - 核心模块可独立发布：公共头 + 实现，不依赖 `kt`、不依赖实验底座的启动代码；
 - 最后提供最小宿主示例和 release/link 检查（形式参考 task-lab，但不照抄）。
@@ -34,11 +41,14 @@
 
 - 任务、调度器、等待队列：task-lab/kt 已经覆盖；mem-lab 不依赖它，也不重做；
 - Ring 3、用户进程、syscall、fork/exec、信号；
-- 文件系统、网络、设备驱动、VMM/guest；
+- 文件系统、网络、设备驱动；
+- 完整 VMM：vCPU 运行循环、VM-exit/EL2/H-ext decode、设备模拟、guest 启动和
+  调度属于宿主/VMM；本模块只提供内存虚拟化的内存侧支持（见阶段 8）；
 - 完整内存回收：page cache、LRU、reclaim、swap、OOM killer；
 - NUMA、cgroup、memory hotplug、CMA、zswap、KSM；
 - Linux 内核模块（`insmod` 的 `.ko`）——除非以后单独开一条 Linux API 实验线；
-- 多架构移植：先 x86_64，模块核心保持架构无关，多架构另开阶段；
+- 多条架构的实验底座：先 x86_64；模块核心从第一天架构无关，阶段 8 至少用
+  一个真实后端验证；其它架构后端按需增加，不在主线里承诺三架构同时实现；
 - 生产级性能优化（per-CPU、批量、锁竞争优化放到正确的阶段，不提前混入）；
 - 复制 avatar-next 的整套内存实现。它只作为参考，核心自己写。
 
@@ -60,6 +70,10 @@
 
 **独立发布**：只用 `include/km/` + `kernel/` 加最小宿主 stub 就能编译、链接，
 证明它不是“藏着一个 task-lab 的模块”。
+
+**架构后端**：页表格式、TLB 指令、嵌套页表（stage-2/EPT/G-stage）属于架构相关
+实现，只能通过后端接口进入核心。后端是由宿主提供还是随模块发布、放在哪个目录，
+在阶段 6/8 前确认（见 ADR 0002）；无论哪种，核心不出现 #ifdef ARCH 或 PTE 位定义。
 
 ### 2.2 硬规则
 
@@ -88,6 +102,12 @@
 11. **注释只写契约和不显然的为什么。** 不写实现流水账、临时状态、会过期的行号。
 12. **证据优先。** “应该没问题”不算结论；给命令、日志、不变量、删掉保护后
     预期会失败的测试。
+13. **架构差异只在后端/port。** 核心不 include `arch/`、`host/`、`kt/`，不写死
+    x86 PTE/EPT 位、CR3/VTTBR/hgatp、INVEPT/TLBI/hfence 指令；页大小、物理宽度、
+    表项几何等走配置或后端接口。`make check-core-independence` 必须通过。
+14. **内存虚拟化是内存侧支持，不是完整 VMM。** 模块提供 guest 物理内存、二级
+    翻译、缺页映射、TLB、所有权与失败语义；vCPU/VM-exit/设备模拟在宿主，除非
+    范围明确扩大。阶段 8 的真实后端/验证环境在进入该阶段前确认。
 
 ## 3. 核心心智模型（详细见 knowledge-map）
 
@@ -131,6 +151,7 @@ find free -> mark/claim -> 更新元数据与统计 -> 返回或失败
 | 5 | 并发与 per-CPU | 锁/中断安全、per-CPU 页缓存/对象缓存 | SMP 底座、并发压力、竞态审查 | 删掉锁/中断保护测试会失败 |
 | 6 | 虚拟内存 | 页表遍历、映射/撤销、TLB、vmalloc | 页表测试、故障回滚、VA 泄漏检查 | 翻译正确、TLB 正确、无页表泄漏 |
 | 7（可选） | 页生命周期/用户地址空间 | 引用计数、VMA/缺页/COW（之后再说） | 概念与对照实验 | 共享与释放语义正确 |
+| 8（最终） | 内存虚拟化 | guest 内存、二级页表后端、缺页映射、TLB | mock 后端、结构测试、并发/失败注入、架构边界检查 | guest RAM 映射正确、并发缺页无重复、无泄漏 |
 
 ### 阶段 1：独立实验底座 v0（AI 搭建，你审查）——已完成
 
@@ -254,7 +275,9 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 
 **内容**：
 
-- x86_64 页表遍历（PML4/PDPT/PD/PT），页表页的分配与释放；
+- 页表遍历的通用编排与页表页的分配/释放；表项编码、格式、TLB 指令通过架构
+  后端/port 提供。阶段 6 可以先用 x86_64 实现做验证宿主，但核心不能依赖
+  PML4/PDPT/PD/PT 的具体位布局或写 CR3；
 - 内核 direct map 与 vmalloc 的区别；高半区/direct map 是否在底座里切换，单独
   决定；
 - map/unmap 范围、权限/缓存属性、失败回滚、TLB 失效；
@@ -271,7 +294,8 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 - guard page、非连续映射、随机映射/撤销压力；
 - 多 CPU 下的 TLB shootdown 作为本阶段后段或单独验证（依赖阶段 5）。
 
-**不做**：用户进程/VMA/缺页/COW、swap、mmap 文件映射（只在知识地图和可选阶段）。
+**不做**：用户进程/VMA/缺页/COW、swap、mmap 文件映射（只在知识地图和可选阶段）；
+内存虚拟化二级译（阶段 8）。
 
 ### 阶段 7（可选，后续项目）：页生命周期与用户地址空间
 
@@ -285,7 +309,53 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 - fork 的 eager copy 与 COW 的所有权/引用计数区别；
 - 设备页 pin/IOMMU 与普通页释放规则的区别。
 
-**不做**：本轮模块的发布标准不包含它；不要在阶段 2–6 偷加用户态代码。
+**不做**：本轮模块的发布标准不包含它；不要在阶段 2–6 偷加用户态代码。它
+**不是阶段 8 的前置条件**；阶段 8 需要的是阶段 5/6 的并发与页表/TLB 能力。
+
+### 阶段 8（最终阶段）：内存虚拟化
+
+**目标**：为 stage-2 / EPT / NPT / G-stage 提供架构无关的内存侧支持，使一个
+VMM 可以把 guest 物理内存和二级翻译交给 `km`，而不用把页表格式/缺页竞态/所有权
+逻辑复制到 VMM 里。
+
+**先读**：[内存虚拟化设计与知识地图](docs/memory-virtualization.md)、
+[ADR 0002](docs/adr/0002-arch-independent-memory-virtualization.md)。
+
+**边界**：
+
+- 做：guest 地址空间（RAM/MMIO/保留/identity 窗口）、二级页表后端接口、
+  按需缺页映射、查询/权限/块映射、TLB 失效、页/表页所有权、并发缺页、统计；
+- 不做（除非范围变更）：vCPU 运行循环、VM-exit/EL2/H extension decode、设备
+  模拟、guest 启动、vCPU 调度；
+- 核心仍架构无关：x86 EPT、AArch64 stage-2、RISC-V G-stage 是后端的实例，
+  不是核心里的 #ifdef；第一个真实后端和验证架构在阶段 8 前决定。
+
+**子阶段（建议）**：
+
+- **8a**：guest 内存对象、翻译后端接口、mock 后端；在无硬件条件下验证区域/
+  所有权/失败/并发/统计；
+- **8b**：首个真实后端 + 页表结构测试（根表/中间表/4K/2M/权限/查询/销毁）；
+  若环境支持，再做最小 vCPU/guest 的 fault/retry/TLB 验证；
+- **8c**：接入缺页路径（RAM 缺页不推进 guest PC，MMIO 才推进）、多 vCPU 同页/
+  同块 fault、OOM/部分块映射失败、lookup 成功判据、TLB shootdown；
+- **8d**：销毁/隔离/泄漏/非 owned 页保护，最终验收。
+
+**验收**：
+
+- mock 后端上，通用缺失路径、所有权、失败/泄漏/并发逻辑正确；
+- 真实后端能建立/查询/销毁二级映射；失败回滚不留下悬空表项；
+- 多 vCPU 同时缺页同一页/同一 2 MiB 块时，不双分配、不覆盖、不把“已映射”
+  误判成 OOM；
+- OOM/部分块映射失败可显式报告并安全重试；页内容按契约清零；
+- 仅释放模块拥有的 leaf 页；设备恒等窗口/MMIO/外部 pin 页不被释放；
+- 解除映射与 TLB 失效顺序正确，释放前无 guest/设备仍可使用旧翻译；
+- VM 销毁后页/表/VA 账恢复，无泄漏；多 VM 相互隔离；
+- `make check-core-independence` 通过；核心变更不引入架构相关 PTE/指令；
+- 真实硬件验证环境若不可用，必须在阶段 8 开始前解决/调整验证架构，不能用
+  mock 结果冒充硬件正确性。
+
+**不做**：完整 vCPU/VM 生命周期（除非范围变更）、迁移、脏页追踪策略、IOMMU、
+大页共享/COW 的完整语义、guest 设备模拟；这些可在最终验收后另开阶段。
 
 ### 加餐（不占主线阶段）
 
@@ -308,6 +378,8 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 - 不存在未解释的 hack、特例、静默 fallback 或“暂时”分支；
 - 本阶段不做下一阶段的功能；
 - 公开 API 有调用点、测试、失败路径；
+- 架构相关代码只出现在后端/port，`make check-core-independence` 通过；页大小等
+  宿主属性从配置/后端几何推导；阶段 8 还需要 mock + 真实后端的测试；
 - 打 tag，并写一段阶段日志：实现了什么、哪里容易错、测试、未解决项；
 - 测试期望的改动经过确认，并说明原因。
 
@@ -367,6 +439,9 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
   失败回滚）后，对应测试必须失败；否则测试没有价值。
 - **失败注入**：分配元数据/页表页失败时，调用者必须能回滚；用小容量实例制造
   确定性失败。
+- **架构无关性**：`make check-core-independence` 检查核心没有引入架构/底座头；
+  通用逻辑用 mock 后端测试，真实后端做页表结构测试；最终至少要有一个真实后端，
+  不能只用 “grep 没有 x86” 证明架构无关；
 - **日志**：失败日志保存在构建目录，阶段日志记录结论和命令；不提交生成物。
 
 ## 8. 底座设计
@@ -389,6 +464,10 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 
 - **阶段 0**：读 task-lab/avatar-next；产出知识地图、阅读指南、独立模块 ADR；
   确认“独立底座、不绑定 kt、你写核心、AI 审查/测试”的方向。
+- **2026-12-17 补充要求**：模块必须架构无关；最终阶段（阶段 8）支持内存
+  虚拟化。已记录在 ADR 0002，新增
+  [内存虚拟化设计](docs/memory-virtualization.md)；页大小改为可配置
+  （`KM_CONFIG_PAGE_SHIFT`），并加入 `make check-core-independence`。
 - **阶段 1（底座 v0）**：
   - x86_64 Multiboot1 启动、恒等映射、串口、IDT 异常、Multiboot 内存地图；
   - boot info/mmap/cmdline/内核映像的保留候选；64 KiB 静态元数据 arena；
@@ -404,12 +483,16 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 1. 你审查底座代码，至少回答知识地图 checkpoint 的前 8 题；有分歧先讨论。
 2. AI 给出阶段 2 的公共契约与测试骨架（内存地图/保留区/bitmap PMM）。
 3. 你审契约后实现阶段 2 核心。
+4. 阶段 6 开始前确认页表后端边界；阶段 8 开始前确认内存虚拟化范围、后端位置
+   和真实验证架构（见 [内存虚拟化](docs/memory-virtualization.md) §7）。
 
 ## 10. 参考资料
 
 - [知识地图](docs/knowledge-map.md)
 - [avatar-next 内存子系统阅读指南](docs/avatar-next-mm-reading.md)
 - [独立模块 ADR](docs/adr/0001-standalone-module.md)
+- [架构无关与内存虚拟化 ADR](docs/adr/0002-arch-independent-memory-virtualization.md)
+- [内存虚拟化设计与知识地图](docs/memory-virtualization.md)
 - [底座设计提案](docs/base-design.md)
 - avatar-next 本地源码（相对路径 `../avatar-next/`）：
   - `include/mm/pmm.h`、`kernel/mm/pmm.c`
@@ -421,6 +504,9 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
   - `tests/unit-test/pmm_test.c`、`tests/unit-test/kmem_test.c`
   - `docs/bugfix/DEVICE_BUFFER_MMAP_OWNERSHIP.md`、
     `docs/bugfix/MMAP_SHARED_TABLE_OVERLAP.md`
+  - 内存虚拟化：`include/arch/x86_64/ept.h`、`kernel/mm/x86_64/ept.c`、
+    `include/arch/aarch64/stage2.h`、`kernel/mm/aarch64/stage2.c`、
+    `include/arch/riscv64/gstage.h`、`kernel/mm/riscv64/gstage.c`
 - Linux 官方文档：
   - [Memory Management Documentation](https://docs.kernel.org/mm/index.html)
   - [Memory Allocation Guide](https://docs.kernel.org/core-api/memory-allocation.html)

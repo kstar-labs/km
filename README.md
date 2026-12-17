@@ -1,8 +1,9 @@
 # mem-lab
 
 Kernel 内存管理学习与实验项目。目标是把物理页分配、slab、页表/vmalloc 和并发
-保护逐个做成有契约、有测试的内容，最终把核心作为独立的内存模块 `km` 提供给
-其它裸机内核使用。
+保护逐个做成有契约、有测试的内容，最终把核心作为**架构无关**的内存模块 `km`
+提供给其它裸机内核使用。最后阶段（阶段 8）支持**内存虚拟化**：为
+stage-2/EPT/NPT/G-stage 提供内存侧支持。
 
 本项目**不依赖** `task-lab`/`kt`，也没有任务和调度器；实验底座自建，核心由学习
 者实现，AI 提供知识地图、契约、测试、审查和对照分析。学习路线与协作规则见
@@ -20,6 +21,11 @@ Kernel 内存管理学习与实验项目。目标是把物理页分配、slab、
   - `km` 公共边界最小头和宿主 port（panic/log/物理虚拟转换）；
   - 没有任何 task、调度器、SMP、定时器或堆分配器。
 - **还没有 PMM/slab/页表核心 API**；阶段 2（内存地图 + bitmap PMM）尚未开始。
+- 架构无关约束已记录在 [ADR 0002](docs/adr/0002-arch-independent-memory-virtualization.md)；
+  页大小改为可配置（`KM_CONFIG_PAGE_SHIFT`），并加入核心 include 边界检查。
+- 内存虚拟化是最终目标，初步范围/设计见
+  [docs/memory-virtualization.md](docs/memory-virtualization.md)；阶段 8 前会确认
+  后端位置和真实硬件验证架构。
 
 ## 快速开始
 
@@ -33,7 +39,8 @@ make test             # 正常路径：Multiboot mmap
 make test-fallback    # 强制 mem_upper 回退地图
 make test-negative    # 故意失败，验证失败路径与 harness
 make test-exception   # 触发 #UD，验证异常现场和 panic
-make test-all         # 运行以上四个测试
+make test-all         # 先检查核心不依赖架构/底座头，再运行以上四个测试
+make check-core-independence  # 只做核心 include 边界检查
 make clean
 ```
 
@@ -67,11 +74,13 @@ MEM_LEARNING_PLAN.md      学习路线、硬规则、阶段与协作方式（主
 README.md                 本文件
 docs/
   knowledge-map.md        kernel mem 知识地图与 checkpoint
+  memory-virtualization.md 终极目标：stage-2/EPT/G-stage 内存侧支持
   avatar-next-mm-reading.md
   base-design.md          v0 底座设计与实现结果
   adr/0001-standalone-module.md
+  adr/0002-arch-independent-memory-virtualization.md
   stage-logs/             阶段记录
-include/km/               模块公共头（types/page/version/host）
+include/km/               模块公共头（types/config/page/version/host）
 kernel/                   模块核心（当前只有版本占位）
 arch/x86_64/              实验底座：boot、异常、IDT、链接脚本
 host/                     实验底座：kernel_main、串口、内存地图、port 实现
@@ -93,12 +102,16 @@ tests/                    测试入口、测试协议与 QEMU harness
 ## 文档入口
 
 1. [`MEM_LEARNING_PLAN.md`](MEM_LEARNING_PLAN.md)：目标、边界、阶段、验收、分工。
-2. [`docs/knowledge-map.md`](docs/knowledge-map.md)：完整知识地图与 20 个 checkpoint。
+2. [`docs/knowledge-map.md`](docs/knowledge-map.md)：完整知识地图与 28 个 checkpoint。
 3. [`docs/avatar-next-mm-reading.md`](docs/avatar-next-mm-reading.md)：对照 avatar-next
-   内存源码的阅读路线。
+   内存源码的阅读路线（含 stage-2/EPT/G-stage）。
 4. [`docs/base-design.md`](docs/base-design.md)：底座 v0 设计与实际结果。
 5. [`docs/stage-logs/stage1-base-v0.md`](docs/stage-logs/stage1-base-v0.md)：阶段 1
    的实现、实测结果与踩过的坑。
+6. [`docs/memory-virtualization.md`](docs/memory-virtualization.md)：内存虚拟化的边界、
+   三种架构差异、契约、阶段 8 拆分和 avatar-next 阅读路线。
+7. [`docs/adr/0002-arch-independent-memory-virtualization.md`](docs/adr/0002-arch-independent-memory-virtualization.md)：
+   架构无关、页大小配置和内存虚拟化最终阶段的目标决策。
 
 ## 参考
 

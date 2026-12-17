@@ -65,7 +65,7 @@ QEMU_BASE := -machine q35 -accel $(QEMU_ACCEL) -cpu $(QEMU_CPU) -smp 1 -m 256M \
              -display none -monitor none -no-reboot \
              -device isa-debug-exit,iobase=0xf4,iosize=0x04
 
-.PHONY: all kernel run test test-fallback test-negative test-exception test-all clean
+.PHONY: all kernel run test test-fallback test-negative test-exception test-all check-core-independence clean
 
 all: kernel
 
@@ -152,7 +152,12 @@ test-exception: $(KERNEL_BIN)
 		--expect-exit 3 \
 		--forbid "mem-lab: PASS"
 
-test-all:
+check-core-independence:
+	@if grep -R -n -E '#include[[:space:]]+"(arch/|host/|kt/|boot\.h|console\.h|multiboot\.h|panic\.h|platform\.h|serial\.h|string\.h|trap\.h|arg\.h|test\.h)' kernel include/km; then \
+		echo "check-core-independence: forbidden architecture/base include"; exit 1; \
+	else echo "check-core-independence: OK"; fi
+
+test-all: check-core-independence
 	@$(MAKE) --no-print-directory test
 	@$(MAKE) --no-print-directory test-fallback
 	@$(MAKE) --no-print-directory test-negative
