@@ -21,9 +21,4 @@
 #define KM_CONFIG_BUDDY_MAX_ORDER 10U
 #endif
 
-/* 模块预计支持的最大逻辑 CPU 数；页表/分配器阶段 5 开始使用。 */
-#ifndef KM_CONFIG_MAX_CPUS
-#define KM_CONFIG_MAX_CPUS 16U
-#endif
-
 #endif /* KM_CONFIG_H */

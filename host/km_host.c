@@ -2,7 +2,6 @@
 
 #include "km/host.h"
 
-#include "arch/x86_64/cpu.h"
 #include "arg.h"
 #include "console.h"
 #include "panic.h"
@@ -41,33 +40,4 @@ void *km_host_phys_to_virt(uint64_t pa)
 uint64_t km_host_virt_to_phys(const void *va)
 {
     return (uint64_t)(uintptr_t)va;
-}
-
-uint64_t km_host_irq_save(void)
-{
-    return arch_irq_save();
-}
-
-void km_host_irq_restore(uint64_t flags)
-{
-    arch_irq_restore(flags);
-}
-
-void km_host_cpu_relax(void)
-{
-    arch_cpu_relax();
-}
-
-/*
- * 阶段 5a-1 是 BSP-only 宿主：还没有 AP/GS 每 CPU 区。
- * 真实 SMP 后，这两个值由底座按 CPU 身份提供。
- */
-uint32_t km_host_cpu_id(void)
-{
-    return 0U;
-}
-
-uint32_t km_host_cpu_count(void)
-{
-    return 1U;
 }

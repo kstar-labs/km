@@ -94,21 +94,18 @@ flag，退回到 `mem_upper` 构造 `[1 MiB, 1 MiB + mem_upper KiB)` 的简单�
 
 ## 3. 模块宿主 port（v0 范围）
 
-公共头里声明、底座实现。阶段 5a-1 起包括：
+公共头里声明、底座实现。v0 只需要：
 
 - `km_host_panic(fmt, ...)`：不返回；内部不依赖动态内存；
 - `km_host_log(fmt, ...)`（可选/编译开关）：串口输出；
 - `km_host_phys_to_virt(pa)` / `km_host_virt_to_phys(va)`：v0 是恒等映射；
-- 内存地图输入：模块初始化参数，不是全局变量；
-- `km_host_irq_save/restore`：关/恢复本 CPU 中断，flags 由调用者保存；
-- `km_host_cpu_relax`：自旋等待提示；
-- `km_host_cpu_id/count`：当前逻辑 CPU 编号和 online 数；阶段 5a-1 的 BSP
-  stub 为 0/1，5a-2 由 SMP 底座替换。
+- 内存地图输入：模块初始化参数，不是全局变量。
 
 后续阶段加入：
 
 - 页表根、映射/撤销、TLB flush：阶段 6；
-- 真实 per-CPU 身份/GS 和 IPI：阶段 5a-2。
+- 并发/锁/IRQ/per-CPU 不进入 km 发布面：阶段 5 由 kt-demo 宿主用 kt 锁
+  外部串行化 km 调用；km 仍只依赖上面的内存 port。
 
 约束：
 
@@ -211,8 +208,8 @@ mem-lab/
   `page_provider.h`、`slab.h`、`pgtable.h` 以及可选格式头
   `backends/*.h`；页大小由 `KM_CONFIG_PAGE_SHIFT` 配置（底座默认 4 KiB）；
 - `kernel/`：阶段 1 只有 `version.c` 占位；后续阶段加入了 memmap、bitmap PMM、
-  buddy、page_provider、slab、page walk/map/unmap、范围事务、根表生命周期
-  和 BSP 并发原语；架构格式实现在 `backends/`；
+  buddy、page_provider、slab、page walk/map/unmap、范围事务和根表生命周期；
+  架构格式实现在 `backends/`；
 - `tests/test_runner.c`、`tests/base_tests.c`、`tests/qemu_harness.py`：测试协议与
   QEMU harness；
 - `make check-core-independence`：核心不得 include 架构/底座/kt 私有头。

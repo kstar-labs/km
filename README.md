@@ -61,16 +61,18 @@ stage-2/EPT/NPT/G-stage 提供内存侧支持。**模块只做内存抽象，不
   [docs/stage6c-contract.md](docs/stage6c-contract.md)、
   [docs/stage-logs/stage6c-range-root.md](docs/stage-logs/stage6c-range-root.md)
   和 [ADR 0007](docs/adr/0007-range-map-unmap-root-lifecycle.md)。
-- **阶段 5a-1（并发原语与 BSP per-CPU）已完成（阶段 5 进行中）**：宿主
-  IRQ save/restore、CPU id/count、spinlock/irqsave 和 per-CPU 数组索引约定
-  已建立；3 项 `lock.*`/`cpu.bsp-identity` 测试通过。当前只有 BSP，真实 SMP
-  仍是下一步 5a-2。契约/拆分见
-  [docs/stage5-contract.md](docs/stage5-contract.md)、
-  [docs/stage-logs/stage5a1-lock-percpu.md](docs/stage-logs/stage5a1-lock-percpu.md)
-  和 [ADR 0008](docs/adr/0008-spinlock-host-concurrency.md)。
-- 下一步：阶段 5a-2（SMP 底座：CPU 发现、LAPIC、AP trampoline、每 CPU
-  状态）；之后 5b 分配器/页表锁、5c per-CPU 缓存、5d TLB 批次/shootdown；
-  真实激活和 format pack 随后。
+- **阶段 5（并发集成）进行中**：旧的 5a-1 CPU spinlock/IRQ/per-CPU 原型已从
+  km 发布面撤回，km 保持纯内存、无锁；新增 STB 单头发布
+  `make single-header` / `make check-single-header`。集成在
+  `task_lab_demo/kt-demo`（x86_64, 4 CPU）进行：kt 锁在调用点外部串行化 km，
+  PMM 已完成 `km-pmm ops=400 free=256` 的真实 SMP 压测；buddy/slab、远端
+  释放、页表并发、TLB 和 per-CPU 缓存仍待做。决策/流程见
+  [ADR 0009](docs/adr/0009-km-stb-kt-integration.md)、
+  [阶段 5 契约](docs/stage5-contract.md) 和
+  [阶段 5 日志](docs/stage-logs/stage5-kt-stb-release.md)。
+- 下一步：阶段 5 余下的 buddy/slab SMP 压力、页表并发和 TLB 集成；之后是
+  真实页表激活、vmalloc/VA 和高层缺页/COW；format pack（x86 LA57、
+  RISC-V Sv48/Sv57）可并行。
 - 架构无关约束已记录在 [ADR 0002](docs/adr/0002-arch-independent-memory-virtualization.md)；
   页大小和 buddy max order 可配置（`KM_CONFIG_PAGE_SHIFT`、
   `KM_CONFIG_BUDDY_MAX_ORDER`），并加入核心 include 边界检查。
@@ -90,12 +92,13 @@ make test             # 正常路径：Multiboot mmap
 make test-fallback    # 强制 mem_upper 回退地图
 make test-negative    # 故意失败，验证失败路径与 harness
 make test-exception   # 触发 #UD，验证异常现场和 panic
-make test-all         # 先检查核心边界，再运行底座、PMM、buddy、slab、pgtable、concurrency 测试
+make test-all         # 先检查核心边界和单头自洽，再运行全部测试
 make test-pmm         # 阶段 2：15 项内存地图 + bitmap PMM 测试
 make test-buddy       # 阶段 3：13 项 order buddy 测试
 make test-slab        # 阶段 4：12 项 slab/kmalloc 测试
 make test-pgtable     # 阶段 6a/6b/6c：15 项页表 walk/map/unmap/范围/根表测试
-make test-concurrency # 阶段 5a-1：3 项锁/IRQ/BSP per-CPU 测试
+make single-header    # 生成 STB 单头 build/single-header/km.h
+make check-single-header  # 单头独立编译/链接检查
 make check-core-independence  # 只做核心 include 边界检查
 make clean
 ```
@@ -125,8 +128,30 @@ mem-lab: PASS
 
 阶段 2/3/4 分别由 `make test-pmm`（15 项）、`make test-buddy`（13 项）和
 `make test-slab`（12 项）验证，阶段 6a/6b/6c 由 `make test-pgtable`（15 项）
-验证，阶段 5a-1 由 `make test-concurrency`（3 项）验证，均全部 `[PASS]`；
-`make test-all` 会先做核心边界检查，再串行跑全部目标。
+验证，均全部 `[PASS]`；`make test-all` 会先做核心边界检查和单头检查，再串行
+跑全部目标。
+
+## STB 单头发布与 kt 集成
+
+```sh
+make single-header        # 生成 build/single-header/km.h
+make check-single-header  # 最小 host stub + -nostdinc 独立编译/链接
+```
+
+- 单头包含 `include/km` 的公共头（含六种页表格式声明和 host port）以及
+  `kernel/` + `backends/` 全部源文件；
+- 在恰好一个 C 翻译单元中 `#define KM_IMPLEMENTATION` 后包含 `km.h`，其它
+  翻译单元只包含 `km.h`；
+- 跨源同名 file-local static 函数由生成器在单 TU 内用私有宏重命名，源文件
+  模块化构建不受影响；
+- km 仍只依赖四个内存 host port：`km_host_panic`、`km_host_log`、
+  `km_host_phys_to_virt`、`km_host_virt_to_phys`；不包含 CPU 锁/IRQ/scheduler；
+- 实际使用示例在
+  [`task_lab_demo/kt-demo`](../task_lab_demo/kt-demo/README.md)：4 CPU 任务用
+  kt spinlock 外部串行化 km PMM 分配/释放；
+- 迭代流程：mem-lab 修改 → `make single-header`/`check-single-header` → 覆盖
+  demo 的 `km/km.h` → demo 跑通 → 再提交/发布。更详细流程见
+  [阶段 5 契约](docs/stage5-contract.md)。
 
 ## 目录
 
@@ -145,10 +170,11 @@ docs/
   adr/0005-page-table-geometry-backends.md
   adr/0006-page-table-page-ops-map-split.md
   adr/0007-range-map-unmap-root-lifecycle.md
-  adr/0008-spinlock-host-concurrency.md
+  adr/0009-km-stb-kt-integration.md
   stage-logs/             阶段记录
 include/km/               模块公共头（types/config/page/status/memmap/pmm/buddy/page_provider/slab/pgtable/version/host）
-include/km/backends/      可选的架构页表格式声明（x86_64/aarch64/riscv64）
+include/km/backends/      六个页表格式声明（x86_64/aarch64/riscv64）
+tools/                    单头生成工具（amalgamate.py）
 kernel/                   模块核心（memmap、PMM、buddy、page_provider、slab、pgtable walk/map/unmap）
 backends/                 架构页表格式实现（纯格式，不含 CPU 指令）
 arch/x86_64/              实验底座：boot、异常、IDT、链接脚本
@@ -215,12 +241,12 @@ tests/                    测试入口、测试协议与 QEMU harness
     API、根表/整树生命周期、原子性边界和测试矩阵。
 24. [`docs/stage-logs/stage6c-range-root.md`](docs/stage-logs/stage6c-range-root.md)：
     阶段 6c 的实现、测试、限制和下一步。
-25. [`docs/adr/0008-spinlock-host-concurrency.md`](docs/adr/0008-spinlock-host-concurrency.md)：
-    spinlock、IRQ save/restore 和宿主 CPU 身份的决策。
-26. [`docs/stage5-contract.md`](docs/stage5-contract.md)：阶段 5 的拆分、
-    5a-1 API/上下文规则和后续验收目标。
-27. [`docs/stage-logs/stage5a1-lock-percpu.md`](docs/stage-logs/stage5a1-lock-percpu.md)：
-    阶段 5a-1 的实现、测试、限制和下一步。
+25. [`docs/adr/0009-km-stb-kt-integration.md`](docs/adr/0009-km-stb-kt-integration.md)：
+    km 无锁、STB 单头发布、kt-demo 集成的决策。
+26. [`docs/stage5-contract.md`](docs/stage5-contract.md)：阶段 5 的边界、
+    迭代流程、拆分和当前验证。
+27. [`docs/stage-logs/stage5-kt-stb-release.md`](docs/stage-logs/stage5-kt-stb-release.md)：
+    阶段 5a-1 撤回、STB 发布和 kt-demo PMM 压测日志。
 
 ## 参考
 

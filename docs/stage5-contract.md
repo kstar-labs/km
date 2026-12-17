@@ -1,121 +1,118 @@
-# 阶段 5 契约与拆分：并发与 per-CPU
+# 阶段 5 契约：并发与 per-CPU（STB + kt-demo 集成版）
 
-> 状态：**进行中。5a-1 已完成（2026-12-17）；真实 SMP 尚未实现。**
-> 当前代码只有 BSP（CPU 0），锁/IRQ/per-CPU 接口已建立，下面的 5a-2 起才是
-> 真正的多 CPU 正确性验证。
-> 关联：[学习计划](../MEM_LEARNING_PLAN.md)、
-> [5a-1 ADR](adr/0008-spinlock-host-concurrency.md)、
-> [5a-1 日志](stage-logs/stage5a1-lock-percpu.md)、
-> [阶段 6a](stage6a-contract.md)。
+> 状态：**方向已定；STB 单头发布、kt-demo 集成和 km PMM 4 CPU 外部串行化
+> 压测已完成（2026-12-17）；阶段 5 其余并发范围仍待做。**
+> 旧 5a-1（在 km 内实现 CPU spinlock/IRQ/per-CPU）已从当前树撤回，git 历史保留。
+> 关联：[ADR 0009](adr/0009-km-stb-kt-integration.md)、
+> [日志](stage-logs/stage5-kt-stb-release.md)、
+> [kt-demo](../../task_lab_demo/kt-demo/README.md)、
+> [kt-demo 集成说明](../../task_lab_demo/kt-demo/km/README.md)。
 
-## 1. 拆分
+## 1. 边界
+
+```text
+             km（发布模块，纯内存）
+             - 不依赖 kt
+             - 无 CPU spinlock / IRQ / per-CPU / scheduler 代码
+             - 无锁：调用者负责串行化
+                         │
+                         │ STB 单头 km.h
+                         ▼
+          task_lab_demo/kt-demo（x86_64 SMP 演示宿主）
+             - kt 提供 SMP、spinlock/preempt、per-CPU、IPI、时间
+             - host/km_impl.c 定义 KM_IMPLEMENTATION
+             - host/km_host.c 提供 km_host_*（panic/log/phys<->virt）
+             - host/km_demo.c 用 kt spinlock 包住 km PMM 调用
+             - 后续：buddy/slab 并发、页表锁和 TLB shootdown 在这里先验证
+```
+
+km 不 include kt、不链接 kt、不使用 kt 类型；kt 也不 include km。两边只在
+kt-demo 的宿主/测试代码里相遇。
+
+task-lab/kt 的源仓库不因 km 集成而修改。若在 demo 中发现 kt 侧问题，先在
+demo 中验证修法，再回写 kt；km 侧问题回 mem-lab 修复并重新发布。
+
+## 2. 迭代流程
+
+1. 在 mem-lab 改 `include/km` / `kernel` / `backends`，跑现有测试；
+2. `make check-single-header` 生成并独立编译/链接 `build/single-header/km.h`；
+3. 把新发布头覆盖到 `task_lab_demo/kt-demo/km/km.h`；
+4. 在 `task_lab_demo/kt-demo` 跑 `make clean && make && make run`；
+5. 在 demo 暴露问题：demo 侧临时修法后，再回 mem-lab/km 或 kt 修复并重新
+   发布；不在 kt 仓库中长期保留对 km 源码的复制。
+
+## 3. 阶段拆分
 
 | 子步骤 | 内容 | 状态 |
 |---|---|---|
-| 5a-1 | host IRQ/CPU port、spinlock、per-CPU 索引约定、BSP 自测 | **完成** |
-| 5a-2 | SMP 底座：CPU 发现、LAPIC、AP trampoline、per-CPU 状态、AP online | 待做 |
-| 5b-1 | PMM/buddy/slab 的锁与 SMP 压力测试；删除锁时测试应失败 | 待做 |
-| 5b-2 | 页表 map/unmap/range 的并发契约与锁；远端释放/销毁 | 待做 |
-| 5c | per-CPU 页缓存/slab 缓存、统计和回灌 | 待做 |
-| 5d | per-CPU TLB 批次、跨 CPU shootdown 接口；真实 TLB 指令留到激活阶段 | 待做 |
+| **5-kt-1** | 撤回 km 内 CPU 原语；STB 单头工具/独立检查；kt-demo 集成和烟测 | **完成** |
+| **5-kt-2** | kt 外部串行化下的 SMP 压力（PMM 已完成，buddy/slab 待做） | **进行中** |
+| **5-kt-3** | 远端释放/跨 CPU 释放路径；删除锁的负向验证 | 待做 |
+| **5-kt-4** | 页表 map/unmap/range 的 kt 侧锁；销毁/失效路径 | 待做 |
+| **5-kt-5** | per-CPU 缓存、统计、回灌或明确的“留在集成层”决策 | 待做 |
+| **5-kt-6** | per-CPU TLB 批次、跨 CPU shootdown 的 kt 集成 | 待做 |
 
-备注：TLB 的真实失效指令和 break-before-make/barrier 仍属于页表激活阶段；
-5d 只建立 per-CPU TLB 状态、批次和跨 CPU 通知接口，避免在未激活页表时伪造
-“已经清过 TLB”的结论。
+5a-1 的 spinlock/cpu/IRQ 实现已被撤回；它没有接入 kt 的抢占语义，也不属于
+内存发布面。
 
-## 2. 5a-1 API
+## 4. STB 单头发布
 
-### 宿主服务
-
-```c
-uint64_t km_host_irq_save(void);
-void km_host_irq_restore(uint64_t flags);
-void km_host_cpu_relax(void);
-uint32_t km_host_cpu_id(void);
-uint32_t km_host_cpu_count(void);
-```
-
-- `irq_save` 保存调用前标志并关闭本 CPU 中断；返回后中断必须已关；
-- `irq_restore` 只能与同一 CPU 的 irq_save 成对；支持嵌套由调用者保存多层
-  局部 flags；
-- 当前底座的实现：x86_64 `pushfq; cli; popq` / `pushq; popfq`；
-- CPU id/count 目前是 BSP-only：0/1；5a-2 由 SMP 底座替换；
-- 宿主 port 不提供锁，只提供中断和 CPU 身份/数量。
-
-### Spinlock
+- 生成器：`tools/amalgamate.py`；
+- 输出：`build/single-header/km.h`；
+- `make check-single-header` 在 `-nostdinc` 下用一个最小 host stub 编译并链接；
+- 生成单头包含 16 个公共头（含 host/backends 声明）、1 个内部头、10 个源文件；
+- 生成器拒绝非模块 include，并用私有 `KM_AMALGAM_*` 宏处理单 TU 下的部分
+  file-local static 函数重名；模块化构建不受影响；
+- km 的宿主服务仍是四个内存相关函数；
+- STB 用法：
 
 ```c
-typedef struct km_spinlock {
-    uint32_t value;
-} km_spinlock_t;
+/* 恰好一个翻译单元 */
+#define KM_IMPLEMENTATION
+#include "km.h"
 
-#define KM_SPINLOCK_INIT { .value = 0U }
-
-void km_spinlock_init(km_spinlock_t *lock);
-void km_spinlock_lock(km_spinlock_t *lock);
-void km_spinlock_unlock(km_spinlock_t *lock);
-void km_spinlock_lock_irqsave(km_spinlock_t *lock, uint64_t *flags);
-void km_spinlock_unlock_irqrestore(km_spinlock_t *lock, uint64_t flags);
+/* 其它翻译单元 */
+#include "km.h"
 ```
 
-语义：
+## 5. kt-demo 当前集成
 
-- 非递归；锁的字段只表示 0/1；
-- `km_spinlock_lock` 使用编译器原子交换（acquire）+ release store；
-- 自旋时调用 `km_host_cpu_relax()`，不睡眠、不调用阻塞宿主服务；
-- 不关抢占，不关中断；
-- `lock_irqsave` 先保存/关闭中断再取锁；如果锁可能在 IRQ 路径里被取得，
-  必须使用这一版本，否则同 CPU 的 IRQ 会在持锁时死锁；
-- flags 由调用者局部保存，不放进锁对象；
-- 不支持 lockdep/优先级继承/调试 owner；
-- IRQ 上下文规则：本阶段的锁可在关中断的 IRQ/前半段使用；是否允许在
-  真实 ISR 中使用，要等 5a-2 的中断模型和 5b 的契约确定。
+- `kt-demo/km/km.h`：发布头副本；`kt-demo/km/LICENSE`；
+- `kt-demo/host/km_impl.c`：唯一 `KM_IMPLEMENTATION` 翻译单元，归档为
+  `build/libkm.a`；
+- `kt-demo/host/km_host.c`：四个 km host port；identity map 是当前
+  0..1 GiB 恒等映射的假设；
+- `kt-demo/host/km_demo.c`：用 kt spinlock 包住 km PMM 分配/释放，并把
+  `host/km_host.c` 暴露的 PMM 测试接入现有 4 CPU worker；
+- `kt-demo/host/include/km_demo.h`：控制器/worker 调用接口。
 
-### per-CPU 索引约定
+当前 PMM 测试：
 
-```c
-#define KM_MAX_CPUS KM_CONFIG_MAX_CPUS
-#define KM_DEFINE_PERCPU(type, name) type name[KM_MAX_CPUS]
-#define KM_THIS_CPU(name) (name[km_cpu_id()])
+- 初始化 256 页合成可用区、静态 metadata arena；
+- 每个 CPU 的 worker 在 `kt_spin_lock_irqsave` 下调用
+  `km_pmm_alloc_pages`/`km_pmm_free_pages`，在分配后让出 CPU 再释放；
+- controller join 所有 worker 后检查 `allocated_pages==0`、初始/final free
+  一致，输出 `km-pmm ops=400 free=256`。
 
-uint32_t km_cpu_id(void);
-uint32_t km_cpu_count(void);
+## 6. 验证
+
+```text
+mem-lab:
+  make check-single-header → OK
+  make test-all            → 所有既有测试 + 单头检查通过
+
+kt-demo x86_64, 4 CPUs:
+  make                      → build/libkt.a + build/libkm.a + kt-demo.bin
+  make run                  → kt-demo: km-pmm ops=400 free=256
+                               kt-demo: km PASS
+                               kt-demo: PASS
 ```
 
-- `KM_MAX_CPUS` 当前默认 16，可由 `KM_CONFIG_MAX_CPUS` 覆盖；
-- 核心子系统用固定长度数组保存每 CPU 状态，按 `km_cpu_id()` 取当前槽位；
-- `km_cpu_id()` 必须 < `KM_MAX_CPUS`，`km_cpu_count()` 在 1..`KM_MAX_CPUS`；
-  宿主违反时核心 panic；
-- 本阶段还没有真正的 per-CPU 段/GS 数据区；5a-2 才让 AP 拥有独立状态；
-- `KM_THIS_CPU` 只做索引，不负责并发保护/初始化。
+## 7. 后续验收目标
 
-## 3. 5a-1 测试与边界
-
-新增 `make test-concurrency`，3 项：
-
-- `lock.spinlock-basic`：初始化、加锁/解锁、重新初始化；
-- `lock.irqsave`：检查 lock_irqsave 关闭 IF、unlock_irqrestore 恢复 IF；
-  嵌套 host irq_save/restore 的内层恢复不提前开中断；
-- `cpu.bsp-identity`：CPU id/count 合法性、per-CPU 数组当前槽位。
-
-测试运行在单 BSP 上，短暂打开外部中断时 PIC 已屏蔽、APIC 未启用，因此只能
-验证接口语义，不能验证互斥、shootdown 或多 CPU 竞态；真正的竞争验证要等
-5a-2/5b。
-
-## 4. 明确不在 5a-1 内
-
-- 真正启动 AP、LAPIC/APIC ID、AP trampoline、CPU 发现；
-- per-CPU GS/段、每 CPU 栈；
-- PMM/buddy/slab 或页表的锁；
-- 多 CPU/irqsave 压力、删除锁后失败的验证；
-- per-CPU 缓存、统计和回灌；
-- TLB 失效批次/跨 CPU shootdown。
-
-## 5. 后续验收目标
-
-- 多 CPU 并行 alloc/free 后不变量检查通过，无重复页/丢页；
-- 远端 CPU 可以释放本地分配的页，路径和锁契约明确；
-- per-CPU 缓存中的页/对象计入统计，缓存耗尽/回灌可验证；
-- IRQ/任务上下文使用同一分配器的规则写清楚，irqsave 保护有测试；
-- 删除锁或 irqsave 时并发压力测试应失败；
-- 不引入调度器依赖；测试若需要 AP 并发，明确它是测试底座。
+- buddy/slab 也做真实 SMP 压力，远端释放路径明确；
+- 去掉串行化锁时压力测试必须失败（负向验证）；
+- 页表并发和 TLB shootdown 的 kt 集成有明确锁/失效契约；
+- per-CPU 缓存如进入 km，必须通过可注入 sync/CPU provider 或显式缓存对象，
+  不让 km 依赖 kt，也不把 CPU 锁实现放回 km 发布面；
+- 任何在 demo 中发现的修复都要能追溯回 mem-lab/km 或 kt，再重新发布。

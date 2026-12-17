@@ -400,7 +400,9 @@ Linux 的 KASAN/KFENCE/SLUB debug/redzone/poison 是这类问题的防护网，�
 > x86_64 4-level/EPT、AArch64 4K/stage-2、RISC-V Sv39/Sv39x4 G-stage；
 > Sv39x4 根表 16 KiB/2048 项、11-bit 根索引。阶段 6b 增加了基础页
 > map/unmap、表页分配/清零/回滚、大页拆分；阶段 6c 又加了范围事务、
-> 根表 alloc/destroy 和整树销毁。真实硬件激活/TLB、阶段 5 并发仍未做。
+> 根表 alloc/destroy 和整树销毁。真实硬件激活/TLB 仍未做；阶段 5 进行中：
+> STB 单头 + kt-demo 外部串行化的 PMM 4 CPU 压力已通过，buddy/slab/页表
+> 并发和 TLB 仍待做。
 > 见 [阶段 6a 契约](stage6a-contract.md)、
 > [阶段 6b 契约](stage6b-contract.md)、
 > [阶段 6c 契约](stage6c-contract.md)、ADR 0005/0006/0007。
@@ -587,9 +589,9 @@ task-lab 已经学过的经验可以直接迁移：
 - `shared_page` 的锁序、PMM 锁内的操作、日志在锁外的原因都值得读。
 
 mem-lab 在阶段 2–4 明确单核，阶段 5 才引入这一整块；这是一次引入一种复杂度的
-安排，不是遗忘并发。阶段 5a-1 已经落下 spinlock/IRQ save/restore 和 BSP
-per-CPU 身份接口；真实 SMP、锁竞争和 TLB shootdown 必须由 5a-2 及后续步骤
-验证，不能用单核自测冒充。
+安排，不是遗忘并发。当前采用的方式是：**km 保持无锁、纯内存**，阶段 5 的
+SMP/per-CPU/TLB 验证放在 `task_lab_demo/kt-demo` 中用 kt 外部串行化；
+回写顺序是 demo 复现/验证 → mem-lab/km 或 kt 修复 → 重新发布 STB 单头。
 
 ## 8. 失败模式清单
 

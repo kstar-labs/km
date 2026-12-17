@@ -4,13 +4,14 @@
 > `docs/knowledge-map.md`；需要对照 Avatar 代码时读
 > `docs/avatar-next-mm-reading.md`。**当前代码和测试优先于旧文档。**
 >
-> **当前进度：阶段 0–4、6a/6b/6c 已完成；阶段 5 进行中（5a-1 锁/IRQ/BSP
->per-CPU 已完成，5a-2 SMP 底座待做）。下一步 5a-2，再进入分配器/页表并发；
->真实激活与 TLB 批次随后；format pack 可并行。**
+> **当前进度：阶段 0–4、6a/6b/6c 已完成；阶段 5 进行中：km 无锁 + STB 单头
+>发布，kt-demo x86 4 CPU 上已完成 PMM 外部串行化压力，buddy/slab、远端
+>释放、页表并发和 TLB 仍待做。**
 > **最终目标：阶段 8 内存虚拟化（架构无关的 stage-2/EPT/G-stage 内存侧支持）。**
 >
-> 已确认的方向：mem-lab 独立于 task-lab/kt；实验底座自建；模块名 `km`；模块
-> **架构无关**；**只做内存抽象，不做 VMM/vCPU**。协作方式：原学习模式由学习者
+> 已确认的方向：模块名 `km`；**架构无关**；**只做内存抽象，不做 VMM/vCPU**；
+> **km 不依赖 kt**。mem-lab 是 km 的独立开发/单核测试底座；阶段 5 的并发验证在
+> `task_lab_demo/kt-demo` 中用 kt 作为宿主完成。协作方式：原学习模式由学习者
 > 写核心、AI 审查；**2026-12-17 用户明确阶段 2 起由 AI 写实现、学习者审查/验收**
 > （学习模式可随时切回）。
 
@@ -271,22 +272,17 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 
 ### 阶段 5：并发与 per-CPU
 
-**拆分（2026-12-17 确认，逐段验收）**：
+**当前方案（kt 集成版）**：km 无锁、纯内存；kt 提供 SMP/锁/抢占/per-CPU；
+集成宿主在 `task_lab_demo/kt-demo`（不在 kt 源仓库里改 km）。
 
-- **5a-1**：宿主 IRQ/CPU port、spinlock/irqsave、当前 CPU 编号/数量、per-CPU
-  数组索引约定。**已完成**，但当前宿主仍是 BSP-only（`cpu_count=1`）。
-- **5a-2**：SMP 底座：CPU 发现、LAPIC、AP trampoline、每 CPU 状态和 AP
-  online。**待做**。
-- **5b-1**：PMM、buddy、slab 加锁并在 SMP 下做并发压力；远端释放路径。
-- **5b-2**：页表 map/unmap/range 的并发契约与锁；表页/根表销毁的并发语义。
-- **5c**：per-CPU 页缓存、slab 缓存、统计口径、耗尽/回灌。
-- **5d**：per-CPU TLB 批次、跨 CPU shootdown 接口；真实 TLB 指令等页表激活
-  阶段验证，不能伪造已清 TLB。
-
-**当前状态（5a-1）**：锁和 IRQ save/restore 已有 BSP 自测（3 项
-`lock.*`/`cpu.bsp-identity`）；没有 AP、没有 LAPIC、没有真实并发竞争测试。
-详见 `docs/stage5-contract.md`、`docs/stage-logs/stage5a1-lock-percpu.md` 和
-`docs/adr/0008-spinlock-host-concurrency.md`。
+- **5-kt-1**：撤回 km 内 CPU 锁/IRQ/per-CPU 原语；STB 单头发布与独立检查；
+  kt-demo 集成和 km 烟测。**已完成**。
+- **5-kt-2**：kt 外部串行化下的 SMP 压力。PMM 已在 4 CPU 完成；buddy、slab
+  待做。
+- **5-kt-3**：远端释放和删除锁的负向验证。
+- **5-kt-4**：页表 map/unmap/range 的 kt 侧锁与销毁/失效路径。
+- **5-kt-5**：per-CPU 缓存/统计/回灌，或明确留在集成层。
+- **5-kt-6**：per-CPU TLB 批次和跨 CPU shootdown 的 kt 集成。
 
 **验收**：
 
@@ -331,10 +327,8 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 **状态（6a/6b/6c）**：用户要求先做虚拟内存，已完成页表几何、PTE codec、只读
 page walk、页面粒度 map/unmap、表页分配/清零/回滚、大页拆分、范围和根表
 生命周期。当前六种格式：x86_64 4-level/EPT、AArch64 4K/stage-2、RISC-V
-Sv39/Sv39x4 G-stage。15 项 `pgtable.*` 测试通过。阶段 5 进行中（5a-1 完成，
-5a-2 SMP 待做）；真实页表激活/TLB shootdown、vmalloc 仍待做；见
-`docs/stage6a-contract.md`、`docs/stage6b-contract.md`、`docs/stage6c-contract.md`
-及其日志和 ADR 0005/0006/0007。
+Sv39/Sv39x4 G-stage。15 项测试通过。阶段 5 进行中（STB/kt-demo 集成，
+PMM 4 CPU 压力通过）；真实页表激活/TLB shootdown、vmalloc 仍待做。
 
 ### 阶段 7（可选，后续项目）：页生命周期与用户地址空间
 
@@ -517,8 +511,8 @@ Sv39/Sv39x4 G-stage。15 项 `pgtable.*` 测试通过。阶段 5 进行中（5a-
   - 15 项 `pmm.*` 测试（含固定 seed stress 和真实 boot map 集成）全部通过；
   - `test-pmm` 已纳入 `test-all`；实现限制和过程见
     [阶段 2 日志](docs/stage-logs/stage2-memmap-pmm.md)；
-  - `test-all`、`check-core-independence` 通过；KVM 在当前沙箱仍被 EACCES
-    拒绝，功能验证在 TCG 下完成，KVM 路径未在本环境验证通过。
+  - `test-all`、`check-core-independence` 通过；阶段 2 时本环境 KVM 曾不可用，
+    后续 STB/kt-demo 验证已在 KVM 下完成。
 - **阶段 3（order buddy）**：
   - 新增 `km_buddy`，与阶段 2 的 `km_pmm` 并列；不替换精确连续页数分配；
   - order `0..KM_BUDDY_MAX_ORDER`，最小足够 order → 最低地址，拆分/合并；
@@ -539,15 +533,15 @@ Sv39/Sv39x4 G-stage。15 项 `pgtable.*` 测试通过。阶段 5 进行中（5a-
   - 文档见 [阶段 4 契约](docs/stage4-contract.md)、
     [阶段 4 日志](docs/stage-logs/stage4-slab.md) 和
     [ADR 0004](docs/adr/0004-slab-page-provider-choice.md)。
-- **阶段 5a-1（并发原语与 BSP per-CPU，阶段 5 进行中）**：
-  - 宿主 port 增加 IRQ save/restore、cpu_relax、CPU id/count；
-  - 新增 `km_spinlock`、`km_spinlock_lock_irqsave`/`unlock_irqrestore`；
-  - `KM_MAX_CPUS` 和 `KM_DEFINE_PERCPU`/`KM_THIS_CPU` 索引约定；
-  - x86_64 arch IRQ/IF/cpu_relax 实现；当前宿主为 BSP-only；
-  - 3 项 `lock.*`/`cpu.bsp-identity` 测试通过；**尚未验证互斥/真实 SMP**；
+- **阶段 5（并发集成，进行中）**：
+  - 5a-1 的 CPU spinlock/IRQ/per-CPU 实现从 km 发布面撤回；km 保持无锁；
+  - STB 单头发布：`make single-header` / `make check-single-header`；
+  - `task_lab_demo/kt-demo` 4 CPU：kt spinlock 包住 km PMM 分配/释放，
+    `km-pmm ops=400 free=256` 通过；
+  - buddy/slab、远端释放、页表并发、TLB shootdown、per-CPU 缓存待做；
   - 文档见 [阶段 5 契约](docs/stage5-contract.md)、
-    [5a-1 日志](docs/stage-logs/stage5a1-lock-percpu.md) 和
-    [ADR 0008](docs/adr/0008-spinlock-host-concurrency.md)。
+    [阶段 5 日志](docs/stage-logs/stage5-kt-stb-release.md) 和
+    [ADR 0009](docs/adr/0009-km-stb-kt-integration.md)。
 - **阶段 6a（页表几何/page walk）**：
   - 架构无关 geometry：运行时级数、每级索引 shift/bits、根表 bytes/align；
   - 只读 walk：ABSENT/TABLE/LEAF 分类、规范化权限位、canonical VA 校验；
@@ -586,10 +580,9 @@ Sv39/Sv39x4 G-stage。15 项 `pgtable.*` 测试通过。阶段 5 进行中（5a-
 
 **下一步**：
 
-1. 学习者审查 5a-1 的锁/IRQ/per-CPU 接口与测试，并确认 5a-2 的 SMP 底座
-   方案（CPU 发现/LAPIC/AP trampoline）；
-2. 完成 5a-2 后，逐段做 5b-1（页/slab 锁）、5b-2（页表并发）、5c（per-CPU
-   缓存）、5d（TLB 批次/shootdown 接口）；
+1. 学习者审查阶段 2–4 与 6a/6b/6c 实现（范围事务、根表生命周期、1G 拆分、
+   页表后端和测试）；
+2. AI 编写阶段 5 并发/per-CPU 和 TLB 失效批次，随后做真实 x86_64 激活；
 3. format pack 可作为独立低风险批次补 x86 LA57、RISC-V Sv48/Sv57，再按目标
    决定 AArch64 16K/64K；
 4. 阶段 8 开始前确认 x86 EPT、AArch64 stage-2 等二级后端和真实验证架构。
@@ -605,7 +598,7 @@ Sv39/Sv39x4 G-stage。15 项 `pgtable.*` 测试通过。阶段 5 进行中（5a-
 - [页表几何/后端 ADR](docs/adr/0005-page-table-geometry-backends.md)
 - [页表页/map/unmap ADR](docs/adr/0006-page-table-page-ops-map-split.md)
 - [范围/根表生命周期 ADR](docs/adr/0007-range-map-unmap-root-lifecycle.md)
-- [自旋锁/宿主并发 ADR](docs/adr/0008-spinlock-host-concurrency.md)
+- [STB/kt-demo 集成 ADR](docs/adr/0009-km-stb-kt-integration.md)
 - [内存虚拟化设计与知识地图](docs/memory-virtualization.md)
 - [底座设计提案](docs/base-design.md)
 - [阶段 2 契约](docs/stage2-contract.md)
@@ -620,8 +613,8 @@ Sv39/Sv39x4 G-stage。15 项 `pgtable.*` 测试通过。阶段 5 进行中（5a-
 - [阶段 6b 日志](docs/stage-logs/stage6b-map-unmap.md)
 - [阶段 6c 契约](docs/stage6c-contract.md)
 - [阶段 6c 日志](docs/stage-logs/stage6c-range-root.md)
-- [阶段 5 契约与拆分](docs/stage5-contract.md)
-- [阶段 5a-1 日志](docs/stage-logs/stage5a1-lock-percpu.md)
+- [阶段 5 契约](docs/stage5-contract.md)
+- [阶段 5 日志](docs/stage-logs/stage5-kt-stb-release.md)
 - avatar-next 本地源码（相对路径 `../avatar-next/`）：
   - `include/mm/pmm.h`、`kernel/mm/pmm.c`
   - `include/mm/kmalloc.h`、`kernel/mm/kmalloc.c`

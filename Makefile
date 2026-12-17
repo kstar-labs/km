@@ -10,8 +10,9 @@
 #   make test-buddy     阶段 3：order buddy 自测
 #   make test-slab      阶段 4：slab/kmalloc 自测
 #   make test-pgtable   阶段 6a/6b/6c：walk、map/unmap、范围、生命周期自测
-#   make test-concurrency 阶段 5a-1：锁/IRQ/BSP per-CPU 原语自测
-#   make test-all       核心边界检查 + 全部测试目标
+#   make single-header  生成 build/single-header/km.h（STB 单头发布）
+#   make check-single-header 独立编译/链接单头
+#   make test-all       核心边界/单头检查 + 全部测试目标
 #   make clean
 
 SHELL            := /bin/bash
@@ -63,8 +64,6 @@ C_SRCS := \
 	kernel/page_provider.c \
 	kernel/slab.c \
 	kernel/pgtable.c \
-	kernel/spinlock.c \
-	kernel/cpu.c \
 	backends/x86_64/pgtable.c \
 	backends/aarch64/pgtable.c \
 	backends/riscv64/pgtable.c \
@@ -73,8 +72,7 @@ C_SRCS := \
 	tests/pmm_tests.c \
 	tests/buddy_tests.c \
 	tests/slab_tests.c \
-	tests/pgtable_tests.c \
-	tests/concurrency_tests.c
+	tests/pgtable_tests.c
 
 ASM_SRCS := arch/x86_64/boot.S arch/x86_64/exception.S
 
@@ -87,7 +85,7 @@ QEMU_BASE := -machine q35 -accel $(QEMU_ACCEL) -cpu $(QEMU_CPU) -smp 1 -m 256M \
              -display none -monitor none -no-reboot \
              -device isa-debug-exit,iobase=0xf4,iosize=0x04
 
-.PHONY: all kernel run test test-fallback test-negative test-exception test-pmm test-buddy test-slab test-pgtable test-concurrency test-all check-core-independence clean
+.PHONY: all kernel run test test-fallback test-negative test-exception test-pmm test-buddy test-slab test-pgtable test-all single-header check-single-header check-core-independence clean
 
 all: kernel
 
@@ -290,24 +288,13 @@ test-pgtable: check-core-independence $(KERNEL_BIN)
 		--forbid "[FAIL]" \
 		--forbid "PANIC:"
 
-# 阶段 5a-1：并发原语和 BSP per-CPU 自测（当前仍为 BSP-only）。
-test-concurrency: check-core-independence $(KERNEL_BIN)
-	python3 tests/qemu_harness.py \
-		--qemu "$(QEMU)" --kernel "$(KERNEL_BIN)" \
-		--accel "$(QEMU_ACCEL)" --cpu "$(QEMU_CPU)" \
-		--timeout $(TEST_TIMEOUT) \
-		--append "selftest=concurrency" \
-		--log $(BUILD_DIR)/test-concurrency.log \
-		--expect "[mem-lab] x86_64 BSP reached C" \
-		--expect "boot: map source=multiboot-mmap" \
-		--expect "[PASS] lock.spinlock-basic" \
-		--expect "[PASS] lock.irqsave" \
-		--expect "[PASS] cpu.bsp-identity" \
-		--expect "mem-lab: PASS" \
-		--forbid "[FAIL]" \
-		--forbid "PANIC:"
+single-header:
+	python3 tools/amalgamate.py
 
-test-all: check-core-independence
+check-single-header: single-header
+	CC="$(CC)" python3 tests/check_single_header.py
+
+test-all: check-core-independence check-single-header
 	@$(MAKE) --no-print-directory test
 	@$(MAKE) --no-print-directory test-fallback
 	@$(MAKE) --no-print-directory test-negative
@@ -316,7 +303,6 @@ test-all: check-core-independence
 	@$(MAKE) --no-print-directory test-buddy
 	@$(MAKE) --no-print-directory test-slab
 	@$(MAKE) --no-print-directory test-pgtable
-	@$(MAKE) --no-print-directory test-concurrency
 
 -include $(DEPS)
 
