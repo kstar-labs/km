@@ -1,7 +1,7 @@
 # 阶段 6c 日志：范围 map/unmap 与根表生命周期
 
 - 日期：2026-12-17
-- 状态：**6c 完成；阶段 5/激活/TLB 等仍待做**
+- 状态：**6c 完成（本文为 6c 当时快照）；后续 6d/激活/TLB/vmalloc 已完成**
 - 关联：[学习计划](../../MEM_LEARNING_PLAN.md)、
   [阶段 6c 契约](../stage6c-contract.md)、
   [阶段 6c ADR](../adr/0007-range-map-unmap-root-lifecycle.md)

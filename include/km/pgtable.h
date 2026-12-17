@@ -179,6 +179,27 @@ km_status_t km_pgtable_unmap_page(struct km_pgtable *table,
                                   uint64_t va);
 
 /*
+ * 更新一个已存在的**基础页**叶项的 PA 与 attrs，按 break-before-make 顺序：
+ *   1. 先校验/编码新叶项（任何错误都在修改前返回）；
+ *   2. 清除旧叶项；
+ *   3. 调用 flush_tlb(va, base_page) 使旧翻译失效（这是 BBM 的 “break” 刷新）；
+ *   4. 安装新叶项；
+ *   5. 再次调用 flush_tlb(va, base_page)（这是 “make” 刷新）。
+ *
+ * 目标必须是 level 0 叶项：
+ *   - 未映射：KM_ERR_NOT_ALLOCATED；
+ *   - 被 2M/1G 等大页覆盖：KM_ERR_BUSY；本 API 不隐式拆分大页。
+ *
+ * 不分配/释放页表页或叶页。调用者负责串行化；宿主必须保证 flush_tlb
+ * 回调包含该架构要求的失效与排序/屏障（例如 x86 的 INVLPG + MFENCE）。
+ * 若 flush_tlb 为 NULL，本函数仍完成页表写入，但无法给出 BBM/TLB 保证。
+ */
+km_status_t km_pgtable_update_page(struct km_pgtable *table,
+                                   const struct km_pgtable_page_ops *pages,
+                                   uint64_t va, uint64_t pa,
+                                   const struct km_pte_attrs *attrs);
+
+/*
  * 范围级 map/unmap。va/size 按基础页对齐，size 必须是基础页的整数倍。
  *
  * map_range:

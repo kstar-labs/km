@@ -1,7 +1,9 @@
 # 阶段 6c 契约：范围 map/unmap 与根表生命周期
 
-> 状态：**6c 已完成（2026-12-17）；15 项 pgtable 测试通过。**
-> 阶段 6 仍有 TLB/激活、vmalloc/缺页等未做；阶段 5 并发与真实硬件激活仍待补。
+> 状态：**6c 已完成（2026-12-17）；当时 15 项 pgtable 测试通过（现含 6d 的
+> update-page 共 16 项）。** 后续 [6d](stage6d-contract.md) 完成了真实激活/TLB/
+> BBM/shootdown，[`km_vmalloc`](vmalloc-contract.md) 完成了 vmalloc；缺页/COW
+> 属可选后续阶段。
 > 关联：[阶段 6a](stage6a-contract.md)、[阶段 6b](stage6b-contract.md)、
 > [阶段 6c ADR](adr/0007-range-map-unmap-root-lifecycle.md)、
 > [阶段 6c 日志](stage-logs/stage6c-range-root.md)。

@@ -2,7 +2,9 @@
 
 > 状态：**6b 页面粒度实现已完成（2026-12-17）；11 项 pgtable 测试通过。**
 > 后续 [阶段 6c](stage6c-contract.md) 已补齐范围 map/unmap、根表分配/销毁和
-> 整树销毁；vmalloc、真实 TLB 激活/多 CPU shootdown 仍未做。
+> 整树销毁；[阶段 6d](stage6d-contract.md) 和
+> [`km_vmalloc`](vmalloc-contract.md) 又完成了真实激活/TLB/BBM/shootdown 和
+> vmalloc。本文件记录 6b 当时的实现快照。
 > 关联：[阶段 6a 契约](stage6a-contract.md)、
 > [阶段 6b ADR](adr/0006-page-table-page-ops-map-split.md)、
 > [阶段 6b 日志](stage-logs/stage6b-map-unmap.md)。

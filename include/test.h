@@ -45,6 +45,9 @@ void page_cache_tests_run(void);
 /* 阶段 6d：x86_64 真实页表激活/本地 TLB 自测。 */
 void activation_tests_run(void);
 
+/* 阶段 6：vmalloc/VA 区间管理自测。 */
+void vmalloc_tests_run(void);
+
 #define TEST_CHECK(cond, message)             \
     do {                                      \
         if (!(cond)) {                        \

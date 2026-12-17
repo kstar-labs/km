@@ -1,7 +1,10 @@
 # 阶段 6d 日志：x86_64 单核真实激活
 
 - 日期：2026-12-17
-- 状态：**6d-1 完成；6d-2（本地 TLB/BBM）和 6d-3（shootdown）待做**
+- 状态：**历史里程碑：6d-1 完成；后续 6d-2/3 也已完成**
+- 说明：本文保留 6d-1 当时的实现与计数；最新状态见
+  [阶段 6d 契约](../stage6d-contract.md) 和
+  [6d-2/3 日志](stage6d-tlb-bbm-shootdown.md)。
 - 关联：[学习计划](../../MEM_LEARNING_PLAN.md)、
   [阶段 6d 契约](../stage6d-contract.md)、
   [ADR 0011](../adr/0011-mmu-activation-tlb-ops.md)

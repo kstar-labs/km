@@ -1,7 +1,7 @@
 # ADR 0011：激活/TLB 作为宿主提供的 `km_mmu_ops`
 
 - 日期：2026-12-17
-- 状态：**采用；x86_64 单核激活已实现，BBM/shootdown 待做**
+- 状态：**采用；6d-1/6d-2/6d-3 已完成**
 - 关联：[阶段 6d 契约](../stage6d-contract.md)、
   [阶段 6 文档](../stage6c-contract.md)
 

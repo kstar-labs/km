@@ -1330,6 +1330,57 @@ static bool test_high_range(void)
     return true;
 }
 
+static bool test_update_page(void)
+{
+    static uint64_t root[2048] KM_ALIGNED(16384);
+    const uint64_t va = 0x1000;
+    const uint64_t absent_va = 0x9000;
+    const uint64_t pa1 = 0x12345000;
+    const uint64_t pa2 = 0x22345000;
+
+    for (size_t f = 0; f < sizeof(all_formats) / sizeof(all_formats[0]); f++) {
+        const struct km_page_format *format = all_formats[f];
+        struct test_pool pool;
+        struct km_pgtable_page_ops ops;
+        struct km_pgtable table;
+        struct km_pgtable_walk_result result;
+        km_status_t status;
+
+        memset(root, 0, sizeof(root));
+        pool_reset(&pool);
+        ops.ctx = &pool;
+        ops.alloc_table = pool_alloc;
+        ops.free_table = pool_free;
+        ops.flush_tlb = pool_flush;
+
+        status = km_pgtable_init(&table, format, km_host_virt_to_phys(root));
+        TEST_CHECK(status == KM_OK, "update: pgtable init failed");
+        status = km_pgtable_map_page(&table, &ops, va, pa1, &map_attrs);
+        TEST_CHECK(status == KM_OK, "update: initial map failed");
+        TEST_CHECK(pool.flush_calls == 1, "update: initial map flush count wrong");
+
+        status = km_pgtable_update_page(&table, &ops, va, pa2, &map_attrs);
+        TEST_CHECK(status == KM_OK, "update: update_page failed");
+        TEST_CHECK(pool.flush_calls == 3,
+                   "update: BBM update should flush twice");
+        status = km_pgtable_walk(&table, va + 0x34, &result);
+        TEST_CHECK(status == KM_OK && result.mapped,
+                   "update: walk after update failed");
+        TEST_CHECK(result.pa == pa2 + 0x34, "update: new PA not visible");
+
+        status = km_pgtable_update_page(&table, &ops, absent_va, pa1, &map_attrs);
+        TEST_CHECK(status == KM_ERR_NOT_ALLOCATED,
+                   "update: absent target was not NOT_ALLOCATED");
+        TEST_CHECK(pool.flush_calls == 3,
+                   "update: failed update flushed TLB");
+
+        status = km_pgtable_unmap_page(&table, &ops, va);
+        TEST_CHECK(status == KM_OK && pool.live == 0,
+                   "update: cleanup after update failed");
+    }
+    return true;
+}
+
 void pgtable_tests_run(void)
 {
     test_run("pgtable.formats", test_formats);
@@ -1347,4 +1398,5 @@ void pgtable_tests_run(void)
     test_run("pgtable.map-range", test_map_range);
     test_run("pgtable.unmap-range", test_unmap_range);
     test_run("pgtable.high-range", test_high_range);
+    test_run("pgtable.update-page", test_update_page);
 }

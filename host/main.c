@@ -27,6 +27,7 @@ KM_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     bool pgtable_selftest;
     bool page_cache_selftest;
     bool activation_selftest;
+    bool vmalloc_selftest;
 
     console_init();
     console_write("\n");
@@ -45,6 +46,7 @@ KM_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     pgtable_selftest = str_contains(cmdline, "selftest=pgtable");
     page_cache_selftest = str_contains(cmdline, "selftest=page-cache");
     activation_selftest = str_contains(cmdline, "selftest=activation");
+    vmalloc_selftest = str_contains(cmdline, "selftest=vmalloc");
 
     if (str_contains(cmdline, "selftest=fatal-ud")) {
         console_write("selftest: triggering #UD\n");
@@ -54,6 +56,8 @@ KM_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     test_runner_reset();
     if (activation_selftest)
         activation_tests_run();
+    else if (vmalloc_selftest)
+        vmalloc_tests_run();
     else if (page_cache_selftest)
         page_cache_tests_run();
     else if (pgtable_selftest)

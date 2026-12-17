@@ -1,3 +1,5 @@
+> 注：本文记录 page-cache API 发布时的状态；后续阶段 6 已增加 TLB/BBM、shootdown、vmalloc 和跨 CPU 集成，当前计数/版本以 README 与最新契约/发布记录为准。
+
 # 阶段 5 日志：`km_page_cache` API、锁序与 OOM 回收
 
 - 日期：2026-12-17

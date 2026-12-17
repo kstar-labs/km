@@ -1,8 +1,9 @@
 # 阶段 5 契约：并发与 per-CPU（STB + kt-demo + `km_page_cache`）
 
 > 状态：**`km_page_cache` API 已实现（km 0.2.0）；kt-demo 已接入并验证
-> per-CPU 页缓存、远端释放、缓存边界和 OOM 回收（4/8 CPU）。buddy/slab、
-> 去锁负向验证、页表并发和 TLB 仍待做。**
+> per-CPU 页缓存、远端释放、缓存边界和 OOM 回收（4/8 CPU）。跨 CPU TLB
+> shootdown 已在阶段 6d-3/0.3.0 完成；buddy/slab、去锁负向验证和页表并发
+> 仍待做。**
 > 旧 5a-1（在 km 内实现 CPU spinlock/IRQ/per-CPU）已从当前树撤回，git 历史保留。
 > 关联：[ADR 0009](adr/0009-km-stb-kt-integration.md)、
 > [ADR 0010](adr/0010-explicit-page-cache-layer.md)、
@@ -54,7 +55,7 @@ kt-demo 的宿主/测试代码里相遇。task-lab/kt 的源仓库不因 km 集�
 | **5-kt-3** | 删除中央锁的负向验证（确认压力测试真的能抓到错误） | 待做 |
 | **5-kt-4** | 页表 map/unmap/range 的 kt 侧锁；销毁/失效路径 | 待做 |
 | **5-kt-5** | per-CPU slab 对象缓存；PMM page-cache 已提升为 km API | **PMM API 完成；slab 待做** |
-| **5-kt-6** | per-CPU TLB 批次、跨 CPU shootdown 的 kt 集成 | 待做 |
+| **5-kt-6** | per-CPU TLB 批次、跨 CPU shootdown 的 kt 集成 | **部分：6d-3 已做单 VA 跨 CPU shootdown；批次/更广地址空间仍后续** |
 
 buddy/slab 的 per-CPU 缓存设计仍待做；本阶段的 `km_page_cache` 是页/页块缓存，
 不是 slab 对象缓存。
@@ -63,7 +64,7 @@ buddy/slab 的 per-CPU 缓存设计仍待做；本阶段的 `km_page_cache` 是�
 
 - 生成器：`tools/amalgamate.py`；
 - 输出：`build/single-header/km.h`；
-- 当前生成 18 个公共头、1 个内部头、12 个源文件；
+- 当前生成 19 个公共头、1 个内部头、13 个源文件；
 - `make check-single-header` 在 `-nostdinc` 下用最小 host stub 编译并链接；
 - 生成器拒绝非模块 include，并用私有 `KM_AMALGAM_*` 宏处理单 TU 下的部分
   file-local static 函数重名；模块化构建不受影响；
@@ -139,7 +140,7 @@ free 只有 25 次进入中央锁：1 次初始远端页准备 + 每 CPU 的 3 �
 ```text
 mem-lab:
   make test-page-cache     → 5 项 page_cache.* 通过
-  make check-single-header → OK (18 public, 1 private, 12 sources)
+  make check-single-header → OK (19 public, 1 private, 13 sources)
   make test-all            → 全部测试 + 单头检查通过
 
 kt-demo x86_64, 4 CPUs:

@@ -21,6 +21,7 @@
 #include "km/page_cache.h"
 #include "km/mmu.h"
 #include "km/slab.h"
+#include "km/vmalloc.h"
 #include "km/pgtable.h"
 #include "km/version.h"
 

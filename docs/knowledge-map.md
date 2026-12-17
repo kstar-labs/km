@@ -400,12 +400,15 @@ Linux 的 KASAN/KFENCE/SLUB debug/redzone/poison 是这类问题的防护网，�
 > x86_64 4-level/EPT、AArch64 4K/stage-2、RISC-V Sv39/Sv39x4 G-stage；
 > Sv39x4 根表 16 KiB/2048 项、11-bit 根索引。阶段 6b 增加了基础页
 > map/unmap、表页分配/清零/回滚、大页拆分；阶段 6c 又加了范围事务、
-> 根表 alloc/destroy 和整树销毁。真实硬件激活/TLB 仍未做；阶段 5 进行中：
+> 根表 alloc/destroy 和整树销毁。阶段 6d 已完成真实激活、本地 TLB/BBM 和跨
+> CPU shootdown，`km_vmalloc` 提供 VA/guard/非连续页映射。阶段 5 进行中：
 > STB 单头 + kt-demo 的 PMM per-CPU 页缓存/远端释放/缓存边界已在 4/8 CPU
-> 通过；中央 PMM 仍由单锁串行化。buddy/slab、页表并发和 TLB 仍待做。
+> 通过；中央 PMM 仍由单锁串行化。buddy/slab 和页表并发仍待做。
 > 见 [阶段 6a 契约](stage6a-contract.md)、
 > [阶段 6b 契约](stage6b-contract.md)、
-> [阶段 6c 契约](stage6c-contract.md)、ADR 0005/0006/0007。
+> [阶段 6c 契约](stage6c-contract.md)、
+> [阶段 6d 契约](stage6d-contract.md)、
+> [`km_vmalloc` 契约](vmalloc-contract.md)、ADR 0005/0006/0007/0011/0012。
 
 avatar-next 提供了一个可读的 walk/map 实现：
 
@@ -592,10 +595,11 @@ mem-lab 在阶段 2–4 明确单核，阶段 5 才引入这一整块；这是�
 安排，不是遗忘并发。当前采用的方式是：**km 保持无锁、纯内存**，阶段 5 的
 SMP/per-CPU/TLB 验证放在 `task_lab_demo/kt-demo` 中。PMM 使用 km 的可选
 `km_page_cache` + `km_page_provider`；宿主负责 CPU 映射、锁和 OOM 回收，
-慢路径锁序固定为 central -> cache。阶段 6d 正在把 CR3/INVLPG 这类激活/TLB
-操作放到宿主的 `km_mmu_ops` 上，核心仍不直接写寄存器；x86_64 单核真实激活
-已经通过，BBM 和跨 CPU shootdown 仍待做。回写顺序是 demo 复现/验证 →
-mem-lab/km 或 kt 修复 → 重新发布 STB 单头。
+慢路径锁序固定为 central -> cache。阶段 6d 已把 CR3/INVLPG 这类激活/TLB
+操作放到宿主的 `km_mmu_ops` 上，核心仍不直接写寄存器；x86_64 单核真实激活、
+本地 #PF 负向、BBM 和跨 CPU shootdown 均已通过。`km_vmalloc` 作为可选 VA 层
+提供 guard/非连续页映射。回写顺序是 demo 复现/验证 → mem-lab/km 或 kt 修复 →
+重新发布 STB 单头。
 
 ## 8. 失败模式清单
 

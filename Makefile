@@ -12,6 +12,7 @@
 #   make test-pgtable   阶段 6a/6b/6c：walk、map/unmap、范围、生命周期自测
 #   make test-page-cache 可选 km_page_cache 层自测
 #   make test-activation 阶段 6d：x86_64 真实页表激活/本地 TLB 自测
+#   make test-vmalloc    阶段 6：vmalloc/VA 区间管理自测
 #   make single-header  生成 build/single-header/km.h（STB 单头发布）
 #   make check-single-header 独立编译/链接单头
 #   make test-all       核心边界/单头检查 + 全部测试目标
@@ -68,6 +69,7 @@ C_SRCS := \
 	kernel/page_cache.c \
 	kernel/mmu.c \
 	kernel/slab.c \
+	kernel/vmalloc.c \
 	kernel/pgtable.c \
 	backends/x86_64/pgtable.c \
 	backends/aarch64/pgtable.c \
@@ -79,9 +81,10 @@ C_SRCS := \
 	tests/slab_tests.c \
 	tests/pgtable_tests.c \
 	tests/page_cache_tests.c \
-	tests/activation_tests.c
+	tests/activation_tests.c \
+	tests/vmalloc_tests.c
 
-ASM_SRCS := arch/x86_64/boot.S arch/x86_64/exception.S
+ASM_SRCS := arch/x86_64/boot.S arch/x86_64/exception.S arch/x86_64/fault_probe.S
 
 C_OBJS   := $(patsubst %.c,$(OBJ_DIR)/%.c.o,$(C_SRCS))
 ASM_OBJS := $(patsubst %.S,$(OBJ_DIR)/%.S.o,$(ASM_SRCS))
@@ -92,7 +95,7 @@ QEMU_BASE := -machine q35 -accel $(QEMU_ACCEL) -cpu $(QEMU_CPU) -smp 1 -m 256M \
              -display none -monitor none -no-reboot \
              -device isa-debug-exit,iobase=0xf4,iosize=0x04
 
-.PHONY: all kernel run test test-fallback test-negative test-exception test-pmm test-buddy test-slab test-pgtable test-page-cache test-activation test-all single-header check-single-header check-core-independence clean
+.PHONY: all kernel run test test-fallback test-negative test-exception test-pmm test-buddy test-slab test-pgtable test-page-cache test-activation test-vmalloc test-all single-header check-single-header check-core-independence clean
 
 all: kernel
 
@@ -291,6 +294,7 @@ test-pgtable: check-core-independence $(KERNEL_BIN)
 		--expect "[PASS] pgtable.map-range" \
 		--expect "[PASS] pgtable.unmap-range" \
 		--expect "[PASS] pgtable.high-range" \
+		--expect "[PASS] pgtable.update-page" \
 		--expect "mem-lab: PASS" \
 		--forbid "[FAIL]" \
 		--forbid "PANIC:"
@@ -326,6 +330,27 @@ test-activation: check-core-independence $(KERNEL_BIN)
 		--expect "boot: map source=multiboot-mmap" \
 		--expect "[PASS] activation.mmu-api" \
 		--expect "[PASS] activation.x86_64-cr3" \
+		--expect "[PASS] activation.x86_64-tlb" \
+		--expect "[PASS] activation.x86_64-vmalloc" \
+		--expect "mem-lab: PASS" \
+		--forbid "[FAIL]" \
+		--forbid "PANIC:"
+
+# 阶段 6：vmalloc/VA 区间管理自测。
+test-vmalloc: check-core-independence $(KERNEL_BIN)
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" --kernel "$(KERNEL_BIN)" \
+		--accel "$(QEMU_ACCEL)" --cpu "$(QEMU_CPU)" \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=vmalloc" \
+		--log $(BUILD_DIR)/test-vmalloc.log \
+		--expect "[mem-lab] x86_64 BSP reached C" \
+		--expect "boot: map source=multiboot-mmap" \
+		--expect "[PASS] vmalloc.init-errors" \
+		--expect "[PASS] vmalloc.alloc-guard" \
+		--expect "[PASS] vmalloc.rollback" \
+		--expect "[PASS] vmalloc.reuse" \
+		--expect "[PASS] vmalloc.stress" \
 		--expect "mem-lab: PASS" \
 		--forbid "[FAIL]" \
 		--forbid "PANIC:"
@@ -347,6 +372,7 @@ test-all: check-core-independence check-single-header
 	@$(MAKE) --no-print-directory test-pgtable
 	@$(MAKE) --no-print-directory test-page-cache
 	@$(MAKE) --no-print-directory test-activation
+	@$(MAKE) --no-print-directory test-vmalloc
 
 -include $(DEPS)
 

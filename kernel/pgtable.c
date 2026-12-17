@@ -598,6 +598,82 @@ fail_status:
     return status;
 }
 
+static km_status_t update_page_impl(const struct km_pgtable *table,
+                                    const struct km_pgtable_page_ops *pages,
+                                    uint64_t va, uint64_t pa,
+                                    const struct km_pte_attrs *attrs)
+{
+    const struct km_page_geometry *geometry = table->format->geometry;
+    const struct km_page_backend_ops *ops = table->format->ops;
+    uint64_t base_page = base_page_bytes(geometry);
+    uint64_t new_entry;
+    uint64_t *current_table;
+    unsigned level;
+    km_status_t status;
+
+    if (!modify_args_valid(table, pages) || attrs == NULL)
+        return KM_ERR_INVALID;
+    if (ops->encode == NULL)
+        return KM_ERR_INVALID;
+    if ((va & (base_page - 1U)) != 0 || (pa & (base_page - 1U)) != 0)
+        return KM_ERR_ALIGN;
+    if (ops->validate_va(geometry, va) != KM_OK)
+        return KM_ERR_INVALID;
+
+    /* 修改前校验并编码新叶项，保证清除旧项后不会再失败。 */
+    status = ops->encode(geometry, 0, KM_PTE_LEAF, pa, attrs, &new_entry);
+    if (status != KM_OK)
+        return status;
+
+    current_table = (uint64_t *)km_host_phys_to_virt(table->root_pa);
+    if (current_table == NULL)
+        return KM_ERR_INVALID;
+    level = geometry->levels - 1U;
+
+    for (;;) {
+        uint64_t *entry_ptr = &current_table[level_index(&geometry->level[level], va)];
+        uint64_t entry = *entry_ptr;
+        struct km_pte_decoded decoded;
+
+        decoded.kind = KM_PTE_ABSENT;
+        decoded.pa = 0;
+        if (ops->decode(geometry, entry, level, &decoded) != KM_OK)
+            return KM_ERR_INVALID;
+
+        if (decoded.kind == KM_PTE_ABSENT)
+            return KM_ERR_NOT_ALLOCATED;
+
+        if (decoded.kind == KM_PTE_TABLE) {
+            if (level == 0 || decoded.pa == 0 ||
+                (decoded.pa & (base_page - 1U)) != 0)
+                return KM_ERR_INVALID;
+            current_table = (uint64_t *)km_host_phys_to_virt(decoded.pa);
+            if (current_table == NULL)
+                return KM_ERR_INVALID;
+            level--;
+            continue;
+        }
+
+        if (decoded.kind == KM_PTE_LEAF) {
+            if (level != 0)
+                return KM_ERR_BUSY;
+
+            /* break：先让旧翻译失效，再安装新叶项。 */
+            *entry_ptr = 0;
+            if (pages->flush_tlb != NULL)
+                pages->flush_tlb(pages->ctx, va, base_page);
+
+            /* make：安装新叶项并刷新当前 CPU 的 TLB 视图。 */
+            *entry_ptr = new_entry;
+            if (pages->flush_tlb != NULL)
+                pages->flush_tlb(pages->ctx, va, base_page);
+            return KM_OK;
+        }
+
+        return KM_ERR_INVALID;
+    }
+}
+
 km_status_t km_pgtable_map_page(struct km_pgtable *table,
                                 const struct km_pgtable_page_ops *pages,
                                 uint64_t va, uint64_t pa,
@@ -615,6 +691,16 @@ km_status_t km_pgtable_unmap_page(struct km_pgtable *table,
     if (table == NULL)
         return KM_ERR_INVALID;
     return unmap_page_impl(table, pages, va);
+}
+
+km_status_t km_pgtable_update_page(struct km_pgtable *table,
+                                   const struct km_pgtable_page_ops *pages,
+                                   uint64_t va, uint64_t pa,
+                                   const struct km_pte_attrs *attrs)
+{
+    if (table == NULL)
+        return KM_ERR_INVALID;
+    return update_page_impl(table, pages, va, pa, attrs);
 }
 
 /* ── 根表生命周期 ─────────────────────────────────────────── */

@@ -11,9 +11,10 @@ stage-2/EPT/NPT/G-stage 提供内存侧支持。**模块只做内存抽象，不
 
 ## 当前状态（2026-12-17）
 
-当前开发版本 `km` **0.3.0**；`km-0.1.0` 是首个 STB 发布，0.2.0 增加了可选的
-`km_page_cache` 层，0.3.0（开发中）增加了可选的 `km_mmu_ops` 激活/TLB 接口。
-阶段 6d 尚未完成，因此 0.3.0 暂未打 tag。
+当前发布版本 `km` **0.3.0**（tag `km-0.3.0`）；`km-0.1.0` 是首个 STB 发布，
+0.2.0 增加了可选的 `km_page_cache` 层；0.3.0 增加了 `km_mmu_ops` 激活/TLB 接口、
+`km_pgtable_update_page` 的 BBM 更新路径和 `km_vmalloc`，并完成阶段 6。
+最新 STB 单头已发布到 `task_lab_demo/kt-demo/host/include/km.h`。
 
 - 阶段 0（知识地图、学习路线、avatar-next 阅读指南、独立模块 ADR）已完成。
 - 阶段 1（独立实验底座 v0）已完成并通过自测：
@@ -60,8 +61,8 @@ stage-2/EPT/NPT/G-stage 提供内存侧支持。**模块只做内存抽象，不
 - **阶段 6c（范围 map/unmap + 根表生命周期）已完成**：新增范围 map/unmap
   （范围 map 目标必须全未映射，失败回滚；范围 unmap 边界大页拆分、原子
   回滚、空表回收）、`km_pgtable_alloc_root`/`km_pgtable_destroy`、根表所有权
-  和整树销毁。15 项 `pgtable.*` 测试通过，含 1G 二级拆分/失败回滚和高
-  canonical 范围。契约/实现/限制见
+  和整树销毁。当前 16 项 `pgtable.*` 测试通过（含 6d 的 `update-page`），
+  含 1G 二级拆分/失败回滚和高 canonical 范围。契约/实现/限制见
   [docs/stage6c-contract.md](docs/stage6c-contract.md)、
   [docs/stage-logs/stage6c-range-root.md](docs/stage-logs/stage6c-range-root.md)
   和 [ADR 0007](docs/adr/0007-range-map-unmap-root-lifecycle.md)。
@@ -72,7 +73,7 @@ stage-2/EPT/NPT/G-stage 提供内存侧支持。**模块只做内存抽象，不
   集成在 `task_lab_demo/kt-demo`（x86_64）进行：PMM 使用 per-CPU 页缓存，
   慢路径锁序为 central -> cache；4/8 CPU 的远端释放、缓存边界和 OOM 回收
   均通过。中央 km PMM 仍由宿主单锁串行化；buddy/slab、去锁负向验证、
-  页表并发、TLB 和 per-CPU slab 缓存仍待做。决策/流程见
+  页表并发和 per-CPU slab 缓存仍待做。TLB shootdown 已在阶段 6d-3 完成。决策/流程见
   [ADR 0009](docs/adr/0009-km-stb-kt-integration.md)、
   [ADR 0010](docs/adr/0010-explicit-page-cache-layer.md)、
   [页缓存契约](docs/page-cache-contract.md)、
@@ -80,16 +81,28 @@ stage-2/EPT/NPT/G-stage 提供内存侧支持。**模块只做内存抽象，不
   [STB/集成日志](docs/stage-logs/stage5-kt-stb-release.md)、
   [per-CPU cache 原型日志](docs/stage-logs/stage5-percpu-cache.md) 和
   [page-cache API 日志](docs/stage-logs/stage5-page-cache-api.md)。
-- **阶段 6d（真实激活 + TLB）进行中**：新增可选 `km_mmu_ops`
-  （activate/flush_range/flush_all/barrier）；x86_64 底座已经用 km 构造新根、
-  真实写 CR3 并继续在新根下运行代码/栈/测试页（`make test-activation`）。
-  本地 TLB 负向验证、break-before-make、跨 CPU shootdown 和 SAT P/VTTBR/hgatp
-  后端仍待做。契约/决策见
-  [docs/stage6d-contract.md](docs/stage6d-contract.md) 和
-  [ADR 0011](docs/adr/0011-mmu-activation-tlb-ops.md)。
-- 下一步：阶段 6d 的本地 TLB/BBM 和跨 CPU shootdown；阶段 5 余下的
-  buddy/slab SMP 压力和页表并发也可继续；之后是 vmalloc/VA 和高层缺页/COW；
-  format pack（x86 LA57、RISC-V Sv48/Sv57）可并行。
+- **阶段 6d（真实激活 + TLB）已完成**：
+  - 6d-1：`km_mmu_ops`；x86_64 底座真实写 CR3，并在新根下运行代码/栈和
+    0x40000000 非恒等测试页；
+  - 6d-2：`km_pgtable_update_page` 两阶段 BBM flush、真实 #PF 探针、本地 TLB
+    负向验证和六种格式 update 测试；
+  - 6d-3：kt-demo 中以 IPI+ack 实现跨 CPU shootdown，4/8 CPU 的 A→B 重映射
+    均通过；
+  - 测试：`pgtable 16`、`activation 4`；契约/决策见
+    [docs/stage6d-contract.md](docs/stage6d-contract.md)、
+    [ADR 0011](docs/adr/0011-mmu-activation-tlb-ops.md)、
+    [6d-1 日志](docs/stage-logs/stage6d-x86-activation.md) 和
+    [6d-2/3 日志](docs/stage-logs/stage6d-tlb-bbm-shootdown.md)。
+- **阶段 6 的 vmalloc 已完成**：新增可选 `km_vmalloc`，宿主提供 VA 范围/根表/
+    页 provider/metadata；支持 first-fit VA、非连续物理页、guard 页、失败回滚、
+    释放校验、统计和活动根下真实访问。`make test-vmalloc` 5 项通过，
+    `activation.x86_64-vmalloc` 另验证真实读写/guard #PF/释放后缺页。契约/决策见
+    [docs/vmalloc-contract.md](docs/vmalloc-contract.md)、
+    [ADR 0012](docs/adr/0012-explicit-vmalloc-layer.md) 和
+    [日志](docs/stage-logs/stage6-vmalloc.md)。
+- 下一步：阶段 5 余下的 buddy/slab SMP 压力、去锁负向验证、页表并发和
+  per-CPU slab 缓存；之后是高层缺页/COW、format pack（x86 LA57、
+  RISC-V Sv48/Sv57）；阶段 8 前确认二级翻译真实架构。
 - 架构无关约束已记录在 [ADR 0002](docs/adr/0002-arch-independent-memory-virtualization.md)；
   页大小和 buddy max order 可配置（`KM_CONFIG_PAGE_SHIFT`、
   `KM_CONFIG_BUDDY_MAX_ORDER`），并加入核心 include 边界检查。
@@ -113,9 +126,10 @@ make test-all         # 先检查核心边界和单头自洽，再运行全部�
 make test-pmm         # 阶段 2：15 项内存地图 + bitmap PMM 测试
 make test-buddy       # 阶段 3：13 项 order buddy 测试
 make test-slab        # 阶段 4：12 项 slab/kmalloc 测试
-make test-pgtable     # 阶段 6a/6b/6c：15 项页表 walk/map/unmap/范围/根表测试
+make test-pgtable     # 阶段 6：16 项页表 walk/map/unmap/范围/根表/update 测试
 make test-page-cache  # 可选 km_page_cache 层：5 项测试
-make test-activation  # 阶段 6d：x86_64 真实页表激活（2 项）
+make test-activation  # 阶段 6d：x86_64 真实激活/TLB/BBM/vmalloc（4 项）
+make test-vmalloc     # 阶段 6：vmalloc/VA 区间（5 项）
 make single-header    # 生成 STB 单头 build/single-header/km.h
 make check-single-header  # 单头独立编译/链接检查
 make check-core-independence  # 只做核心 include 边界检查
@@ -146,10 +160,10 @@ mem-lab: PASS
 ```
 
 阶段 2/3/4 分别由 `make test-pmm`（15 项）、`make test-buddy`（13 项）和
-`make test-slab`（12 项）验证，阶段 6a/6b/6c 由 `make test-pgtable`（15 项）
-验证；可选 `km_page_cache` 由 `make test-page-cache`（5 项）验证，阶段 6d
-单核激活由 `make test-activation`（2 项）验证，均全部 `[PASS]`；`make test-all`
-会先做核心边界检查和单头检查，再串行跑全部目标。
+`make test-slab`（12 项）验证，阶段 6 页表由 `make test-pgtable`（16 项）验证；
+可选 `km_page_cache` 由 `make test-page-cache`（5 项）、阶段 6d 由
+`make test-activation`（4 项）、vmalloc 由 `make test-vmalloc`（5 项）验证，
+均全部 `[PASS]`；`make test-all` 会先做核心边界检查和单头检查，再串行跑全部目标。
 
 ## STB 单头发布与 kt 集成
 
@@ -158,14 +172,16 @@ make single-header        # 生成 build/single-header/km.h
 make check-single-header  # 最小 host stub + -nostdinc 独立编译/链接
 ```
 
-- 单头包含 18 个公共头（含 host port、page cache、mmu 接口和六种页表格式声明）、
-  1 个内部头、`kernel/` 与 `backends/` 的全部 12 个源文件；
+- 单头包含 19 个公共头（含 host port、page cache、mmu、vmalloc 接口和六种
+  页表格式声明）、1 个内部头、`kernel/` 与 `backends/` 的全部 13 个源文件；
 - 在恰好一个 C 翻译单元中 `#define KM_IMPLEMENTATION` 后包含 `km.h`，其它
   翻译单元只包含 `km.h`；
 - 跨源同名 file-local static 函数由生成器在单 TU 内用私有宏重命名，源文件
   模块化构建不受影响；
 - km 仍只依赖四个内存 host port：`km_host_panic`、`km_host_log`、
   `km_host_phys_to_virt`、`km_host_virt_to_phys`；不包含 CPU 锁/IRQ/scheduler；
+- `km_mmu_ops` 和 `km_vmalloc` 都是可选接口，不增加必需 host port；TLB/IPI/锁
+  由宿主提供；
 - `km_page_cache` 是显式、调用者同步的页缓存：快路径只要求 cache lock，慢路径
   `refill/drain` 要求 cache + provider 锁；慢路径统一 **central -> cache**；
 - 实际使用示例在
@@ -195,15 +211,17 @@ docs/
   adr/0009-km-stb-kt-integration.md
   adr/0010-explicit-page-cache-layer.md
   adr/0011-mmu-activation-tlb-ops.md
+  adr/0012-explicit-vmalloc-layer.md
   page-cache-contract.md  可选 km_page_cache 的 API/锁序/统计/测试
+  vmalloc-contract.md     可选 km_vmalloc 的 API/guard/释放/测试
   stage6d-contract.md     阶段 6d：真实激活与 TLB
   stage-logs/             阶段记录
-include/km/               模块公共头（types/config/page/status/memmap/pmm/buddy/page_provider/page_cache/mmu/slab/pgtable/version/host）
+include/km/               模块公共头（types/config/page/status/memmap/pmm/buddy/page_provider/page_cache/mmu/vmalloc/slab/pgtable/version/host）
 include/km/backends/      六个页表格式声明（x86_64/aarch64/riscv64）
 tools/                    单头生成工具（amalgamate.py）
-kernel/                   模块核心（memmap、PMM、buddy、page_provider、page_cache、mmu 封装、slab、pgtable walk/map/unmap）
+kernel/                   模块核心（memmap、PMM、buddy、page_provider、page_cache、mmu 封装、vmalloc、slab、pgtable walk/map/unmap/update）
 backends/                 架构页表格式实现（纯格式，不含 CPU 指令）
-arch/x86_64/              实验底座：boot、异常、IDT、MMU 激活/TLB、链接脚本
+arch/x86_64/              实验底座：boot、异常、IDT、MMU 激活/TLB、#PF 探针、链接脚本
 host/                     实验底座：kernel_main、串口、内存地图、port 实现
 lib/                      底座自有最小字符串函数
 tests/                    测试入口、测试协议与 QEMU harness
@@ -283,10 +301,20 @@ tests/                    测试入口、测试协议与 QEMU harness
     page-cache API 实现、demo 接入、OOM 测试和 1/4/8 CPU 日志。
 32. [`docs/adr/0011-mmu-activation-tlb-ops.md`](docs/adr/0011-mmu-activation-tlb-ops.md)：
     激活/TLB 作为宿主 `km_mmu_ops`、核心不直接操作 CR3/TLB 的决策。
-33. [`docs/stage6d-contract.md`](docs/stage6d-contract.md)：阶段 6d 的激活/TLB
-    范围、6d-1 实现、真实测试和后续 BBM/shootdown。
+33. [`docs/stage6d-contract.md`](docs/stage6d-contract.md)：阶段 6d 的完整激活/TLB、
+    BBM 和跨 CPU shootdown 契约与限制。
 34. [`docs/stage-logs/stage6d-x86-activation.md`](docs/stage-logs/stage6d-x86-activation.md)：
     x86_64 单核真实 CR3 激活的实现、测试和当前限制。
+35. [`docs/vmalloc-contract.md`](docs/vmalloc-contract.md)：`km_vmalloc` 的配置、
+    VA/guard、分配/释放、统计、TLB 和测试契约。
+36. [`docs/adr/0012-explicit-vmalloc-layer.md`](docs/adr/0012-explicit-vmalloc-layer.md)：
+    vmalloc 作为显式可选 VA 层的决策。
+37. [`docs/stage-logs/stage6d-tlb-bbm-shootdown.md`](docs/stage-logs/stage6d-tlb-bbm-shootdown.md)：
+    本地 TLB/BBM、#PF 探针和跨 CPU shootdown 的实现日志。
+38. [`docs/stage-logs/stage6-vmalloc.md`](docs/stage-logs/stage6-vmalloc.md)：
+    vmalloc 实现、5 项测试和活动根访问日志。
+39. [`docs/stage-logs/stage6-release.md`](docs/stage-logs/stage6-release.md)：
+    阶段 6 完成与 km 0.3.0 发布记录。
 
 ## 参考
 

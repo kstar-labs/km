@@ -4,10 +4,11 @@
 > `docs/knowledge-map.md`；需要对照 Avatar 代码时读
 > `docs/avatar-next-mm-reading.md`。**当前代码和测试优先于旧文档。**
 >
-> **当前进度：阶段 0–4、6a/6b/6c 已完成；阶段 6d-1 已完成：新增 `km_mmu_ops`，
->x86_64 单核已经真实写 CR3 并在新页表下运行代码/测试；阶段 5 进行中：km 无锁 +
->STB 单头，`km_page_cache` 与 4/8 CPU per-CPU 页缓存/OOM 回收通过；本地
->TLB/BBM、跨 CPU shootdown、buddy/slab 和页表并发仍待做。**
+> **当前进度：阶段 0–4、6a/6b/6c/6d 和 vmalloc 已完成（km 0.3.0，tag
+>`km-0.3.0`）：真实激活、本地 TLB/#PF 负向、BBM、跨 CPU shootdown、vmalloc
+>和 4/8 CPU 验证通过；阶段 5 进行中：km 无锁 + STB 单头，`km_page_cache` 与
+>per-CPU 页缓存/OOM 回收通过；buddy/slab SMP、去锁负向、页表并发和 per-CPU
+>slab 仍待做。**
 > **最终目标：阶段 8 内存虚拟化（架构无关的 stage-2/EPT/G-stage 内存侧支持）。**
 >
 > 已确认的方向：模块名 `km`；**架构无关**；**只做内存抽象，不做 VMM/vCPU**；
@@ -274,7 +275,8 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 ### 阶段 5：并发与 per-CPU
 
 **当前方案（kt 集成版）**：km 无锁、纯内存；0.2.0 增加可选
-`km_page_cache`（调用者同步、provider 后端、无 CPU/锁 port）；kt 提供
+`km_page_cache`（调用者同步、provider 后端、无 CPU/锁 port）；0.3.0 增加可选
+`km_mmu_ops`、`km_pgtable_update_page`、`km_vmalloc`；kt 提供
 SMP/锁/抢占/per-CPU；集成宿主在 `task_lab_demo/kt-demo`（不在 kt 源仓库里改 km）。
 
 - **5-kt-1**：撤回 km 内 CPU 锁/IRQ/per-CPU 原语；STB 单头发布与独立检查；
@@ -328,12 +330,13 @@ SMP/锁/抢占/per-CPU；集成宿主在 `task_lab_demo/kt-demo`（不在 kt 源
 **不做**：用户进程/VMA/缺页/COW、swap、mmap 文件映射（只在知识地图和可选阶段）；
 内存虚拟化二级译（阶段 8）。
 
-**状态（6a/6b/6c/6d-1）**：用户要求先做虚拟内存，已完成页表几何、PTE codec、
-只读 page walk、页面粒度 map/unmap、表页分配/清零/回滚、大页拆分、范围和
-根表生命周期。当前六种格式：x86_64 4-level/EPT、AArch64 4K/stage-2、RISC-V
-Sv39/Sv39x4 G-stage。15 项测试通过。阶段 6d-1 已新增 `km_mmu_ops` 并完成
-x86_64 单核真实 CR3 激活（2 项 activation 测试）；本地 TLB/BBM、跨 CPU
-shootdown、vmalloc 仍待做。
+**状态（阶段 6 完成，km 0.3.0）**：页表几何、PTE codec、只读 page walk、页面
+粒度 map/unmap、表页分配/清零/回滚、大页拆分、范围事务和根表生命周期完成后，
+已完成 `km_mmu_ops` 激活/TLB、x86_64 单核真实 CR3 激活、本地 #PF 负向验证、
+BBM `update_page`、kt-demo 的跨 CPU IPI/ack shootdown，以及 `km_vmalloc`
+VA/guard/非连续页映射。当前六种格式：x86_64 4-level/EPT、AArch64
+4K/stage-2、RISC-V Sv39/Sv39x4 G-stage。测试共 16 pgtable + 4 activation +
+5 vmalloc；4/8 CPU demo 的 A→B TLB shootdown 通过。
 
 ### 阶段 7（可选，后续项目）：页生命周期与用户地址空间
 
@@ -554,15 +557,23 @@ shootdown、vmalloc 仍待做。
     [page-cache API 日志](docs/stage-logs/stage5-page-cache-api.md)、
     [ADR 0009](docs/adr/0009-km-stb-kt-integration.md) 和
     [ADR 0010](docs/adr/0010-explicit-page-cache-layer.md)。
-- **阶段 6d（真实激活 + TLB，进行中）**：
+- **阶段 6d（真实激活 + TLB，完成）**：
   - 6d-1：新增 `km_mmu_ops`；x86_64 底座用 km 构造新根，真实写 CR3，并在新根
-    下继续运行代码/栈和 0x40000000 非恒等测试页；`make test-activation` 2 项
-    通过；
-  - 6d-2：本地 TLB 负向测试、break-before-make/barrier 待做；
-  - 6d-3：跨 CPU shootdown、IPI 确认和根表释放顺序待做；
+    下继续运行代码/栈和 0x40000000 非恒等测试页；
+  - 6d-2：本地 TLB 负向测试、#PF 探针、`km_pgtable_update_page` 两阶段 BBM；
+  - 6d-3：kt-demo 宿主 IPI+ack 的跨 CPU shootdown，4/8 CPU A→B 验证；
   - 文档见 [阶段 6d 契约](docs/stage6d-contract.md)、
-    [ADR 0011](docs/adr/0011-mmu-activation-tlb-ops.md) 和
-    [阶段 6d 日志](docs/stage-logs/stage6d-x86-activation.md)。
+    [ADR 0011](docs/adr/0011-mmu-activation-tlb-ops.md)、
+    [6d-1 日志](docs/stage-logs/stage6d-x86-activation.md) 和
+    [6d-2/3 日志](docs/stage-logs/stage6d-tlb-bbm-shootdown.md)。
+- **阶段 6 vmalloc（完成）**：
+  - 新增可选 `km_vmalloc`：VA first-fit、非连续 order-0 叶页、guard、失败回滚、
+    释放校验、统计；宿主提供 root/provider/metadata/TLB；
+  - `make test-vmalloc` 5 项通过，活动根下真实访问/缺页/释放也由
+    `activation.x86_64-vmalloc` 验证；
+  - 文档见 [`km_vmalloc` 契约](docs/vmalloc-contract.md)、
+    [ADR 0012](docs/adr/0012-explicit-vmalloc-layer.md) 和
+    [阶段 6 vmalloc 日志](docs/stage-logs/stage6-vmalloc.md)。
 - **阶段 6a（页表几何/page walk）**：
   - 架构无关 geometry：运行时级数、每级索引 shift/bits、根表 bytes/align；
   - 只读 walk：ABSENT/TABLE/LEAF 分类、规范化权限位、canonical VA 校验；
@@ -590,7 +601,7 @@ shootdown、vmalloc 仍待做。
   - 1G→2M→4K 二级拆分及二次失败回滚；
   - 根表分配/销毁和整棵树销毁，根表所有权标记；
   - 高 canonical 范围测试（x86/AArch64/RISC-V Sv39）；
-  - 15 项 `pgtable.*` 测试通过；
+  - 当前 `pgtable.*` 测试共 16 项（6c 当时 15 项，6d 增加 `update-page`）；
   - 文档见 [阶段 6c 契约](docs/stage6c-contract.md)、
     [阶段 6c 日志](docs/stage-logs/stage6c-range-root.md) 和
     [ADR 0007](docs/adr/0007-range-map-unmap-root-lifecycle.md)。
@@ -601,12 +612,12 @@ shootdown、vmalloc 仍待做。
 
 **下一步**：
 
-1. 学习者审查阶段 2–4 与 6a/6b/6c 实现（范围事务、根表生命周期、1G 拆分、
-   页表后端和测试）；
-2. 学习者审查 6d-1 的 x86_64 CR3 激活和 `km_mmu_ops`；之后完成 6d-2 本地
-   TLB/BBM、6d-3 跨 CPU shootdown，并继续 buddy/slab 与页表并发；
-3. format pack 可作为独立低风险批次补 x86 LA57、RISC-V Sv48/Sv57，再按目标
-   决定 AArch64 16K/64K；
+1. 学习者审查阶段 2–4 与阶段 6（6a/6b/6c/6d + vmalloc）实现（范围事务、
+   根表生命周期、1G 拆分、真实激活/TLB/BBM/shootdown、vmalloc 和测试）；
+2. 学习者审查阶段 6 的激活/TLB/BBM、shootdown 和 vmalloc 实现；阶段 5 余下
+   buddy/slab SMP 压力、去锁负向验证、页表并发和 per-CPU slab 仍可继续；
+3. 后续 optional：高层缺页/COW；format pack 补 x86 LA57、RISC-V Sv48/Sv57，
+   再按目标决定 AArch64 16K/64K；
 4. 阶段 8 开始前确认 x86 EPT、AArch64 stage-2 等二级后端和真实验证架构。
 
 ## 10. 参考资料
@@ -623,6 +634,11 @@ shootdown、vmalloc 仍待做。
 - [STB/kt-demo 集成 ADR](docs/adr/0009-km-stb-kt-integration.md)
 - [显式 page cache ADR](docs/adr/0010-explicit-page-cache-layer.md)
 - [MMU 激活/TLB ADR](docs/adr/0011-mmu-activation-tlb-ops.md)
+- [`km_vmalloc` 契约](docs/vmalloc-contract.md)
+- [vmalloc ADR](docs/adr/0012-explicit-vmalloc-layer.md)
+- [阶段 6d TLB/BBM/shootdown 日志](docs/stage-logs/stage6d-tlb-bbm-shootdown.md)
+- [阶段 6 vmalloc 日志](docs/stage-logs/stage6-vmalloc.md)
+- [阶段 6 发布记录](docs/stage-logs/stage6-release.md)
 - [内存虚拟化设计与知识地图](docs/memory-virtualization.md)
 - [底座设计提案](docs/base-design.md)
 - [阶段 2 契约](docs/stage2-contract.md)

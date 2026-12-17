@@ -45,4 +45,18 @@ void trap_dispatch(struct trap_frame *frame);
 /* #BP 只用于验证 IDT/返回路径；计数由本文件提供。 */
 uint64_t trap_breakpoint_hits(void);
 
+/*
+ * 测试用 #PF 恢复机制。
+ *
+ * 宿主测试可以在“预期会缺页”的探针前设置 resume_rip；若此时发生 #PF，
+ * trap_dispatch 不调用 exception_fatal，而是把 iret 的 RIP 改为
+ * resume_rip。resume 代码应负责记录/返回错误，且必须自行保证寄存器/栈
+ * 状态可继续执行。未设置时 #PF 仍然致命。
+ *
+ * 仅用于单核测试；并发/用户缺页恢复不属于 v0 底座。
+ */
+void trap_arm_page_fault(uint64_t resume_rip);
+void trap_disarm_page_fault(void);
+bool trap_page_fault_hit(void);
+
 #endif /* TRAP_H */

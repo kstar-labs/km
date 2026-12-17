@@ -39,6 +39,9 @@ KM_STATIC_ASSERT(sizeof(struct trap_frame) == 176,
 static struct idt_gate idt[256] KM_ALIGNED(16);
 static struct idtr idtr;
 static volatile uint64_t g_breakpoint_hits;
+static volatile bool g_page_fault_armed;
+static volatile bool g_page_fault_hit;
+static volatile uint64_t g_page_fault_resume;
 
 extern const uintptr_t isr_stub_table[256];
 
@@ -128,6 +131,13 @@ void trap_dispatch(struct trap_frame *frame)
         return;
     }
 
+    if (vector == 14U && g_page_fault_armed) {
+        g_page_fault_armed = false;
+        g_page_fault_hit = true;
+        frame->rip = g_page_fault_resume;
+        return;
+    }
+
     if (vector < 32U)
         exception_fatal(frame);
 
@@ -137,4 +147,21 @@ void trap_dispatch(struct trap_frame *frame)
 uint64_t trap_breakpoint_hits(void)
 {
     return g_breakpoint_hits;
+}
+
+void trap_arm_page_fault(uint64_t resume_rip)
+{
+    g_page_fault_hit = false;
+    g_page_fault_resume = resume_rip;
+    g_page_fault_armed = true;
+}
+
+void trap_disarm_page_fault(void)
+{
+    g_page_fault_armed = false;
+}
+
+bool trap_page_fault_hit(void)
+{
+    return g_page_fault_hit;
 }
