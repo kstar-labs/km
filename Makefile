@@ -1,0 +1,164 @@
+# mem-lab v0：独立的 x86_64 实验底座（不依赖 kt/task-lab）
+#
+#   make                构建 build/kernel.bin
+#   make run            在 QEMU（KVM/TCG 自动）下运行底座自测并显示串口
+#   make test           正常路径自测（Multiboot mmap）
+#   make test-fallback  强制 mem_upper 回退地图并自测
+#   make test-negative  故意失败，验证失败路径和 harness
+#   make test-exception 触发 #UD，验证异常现场和 panic
+#   make test-all       运行上面四个目标
+#   make clean
+
+SHELL            := /bin/bash
+QEMU             ?= qemu-system-x86_64
+
+# 优先 KVM；/dev/kvm 打不开时（沙箱/CI）回退到 TCG。可用
+#   make test QEMU_ACCEL=tcg
+# 显式覆盖。检测用打开设备而不是 test -r，因为 ACL/沙箱可能
+# 让 stat 可见但 open 被拒绝。
+QEMU_ACCEL       ?= $(shell python3 -c 'import os; fd = os.open("/dev/kvm", os.O_RDWR); os.close(fd)' 2>/dev/null && echo kvm || echo tcg)
+QEMU_CPU         ?= $(if $(filter kvm,$(QEMU_ACCEL)),host,max)
+
+CC               := gcc
+AR               := ar
+BUILD_DIR        := build
+OBJ_DIR          := $(BUILD_DIR)/obj
+KERNEL_ELF       := $(BUILD_DIR)/kernel.elf
+KERNEL_BIN       := $(BUILD_DIR)/kernel.bin
+TEST_TIMEOUT     ?= 10
+
+CFLAGS  := -std=gnu11 -O2 -g -Wall -Wextra -Werror
+CFLAGS  += -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns
+CFLAGS  += -fno-stack-protector -fno-stack-clash-protection -fno-common
+CFLAGS  += -fno-pic -fno-pie -mcmodel=small -mno-red-zone
+CFLAGS  += -mno-mmx -mno-sse -mno-sse2 -mno-80387
+CFLAGS  += -fno-asynchronous-unwind-tables -fno-unwind-tables
+CFLAGS  += -U_FORTIFY_SOURCE -nostdinc -Iinclude
+CFLAGS  += -MMD -MP
+
+LDFLAGS := -nostdlib -nostartfiles -nodefaultlibs -no-pie
+LDFLAGS += -Wl,-T,arch/x86_64/link.ld
+LDFLAGS += -Wl,-z,max-page-size=0x1000 -Wl,--build-id=none
+
+C_SRCS := \
+	arch/x86_64/trap.c \
+	host/main.c \
+	host/boot.c \
+	host/console.c \
+	host/serial.c \
+	host/panic.c \
+	host/platform.c \
+	host/km_host.c \
+	lib/string.c \
+	kernel/version.c \
+	tests/test_runner.c \
+	tests/base_tests.c
+
+ASM_SRCS := arch/x86_64/boot.S arch/x86_64/exception.S
+
+C_OBJS   := $(patsubst %.c,$(OBJ_DIR)/%.c.o,$(C_SRCS))
+ASM_OBJS := $(patsubst %.S,$(OBJ_DIR)/%.S.o,$(ASM_SRCS))
+OBJS     := $(C_OBJS) $(ASM_OBJS)
+DEPS     := $(OBJS:.o=.d)
+
+QEMU_BASE := -machine q35 -accel $(QEMU_ACCEL) -cpu $(QEMU_CPU) -smp 1 -m 256M \
+             -display none -monitor none -no-reboot \
+             -device isa-debug-exit,iobase=0xf4,iosize=0x04
+
+.PHONY: all kernel run test test-fallback test-negative test-exception test-all clean
+
+all: kernel
+
+kernel: $(KERNEL_BIN)
+
+$(KERNEL_BIN): $(KERNEL_ELF)
+	objcopy -O binary $< $@
+
+$(KERNEL_ELF): $(OBJS) arch/x86_64/link.ld Makefile
+	$(CC) $(LDFLAGS) -o $@ $(OBJS)
+
+$(OBJ_DIR)/%.c.o: %.c Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OBJ_DIR)/%.S.o: %.S Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+run: $(KERNEL_BIN)
+	@$(QEMU) $(QEMU_BASE) -serial stdio -append "selftest=base" -kernel $(KERNEL_BIN) | tee $(BUILD_DIR)/run.log; \
+	rc=$${PIPESTATUS[0]}; \
+	if grep -q "mem-lab: PASS" $(BUILD_DIR)/run.log; then exit 0; fi; \
+	echo "run: no PASS marker (qemu exit $$rc)"; exit $$rc
+
+test: $(KERNEL_BIN)
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" --kernel "$(KERNEL_BIN)" \
+		--accel "$(QEMU_ACCEL)" --cpu "$(QEMU_CPU)" \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=base" \
+		--log $(BUILD_DIR)/test-base.log \
+		--expect "[mem-lab] x86_64 BSP reached C" \
+		--expect "boot: map source=multiboot-mmap" \
+		--expect "[PASS] base.km-version" \
+		--expect "[PASS] base.multiboot" \
+		--expect "[PASS] base.memory-map" \
+		--expect "[PASS] base.kernel-image" \
+		--expect "[PASS] base.metadata-arena" \
+		--expect "[PASS] base.host-port" \
+		--expect "[PASS] base.reserved-ranges" \
+		--expect "[PASS] base.breakpoint-trap" \
+		--expect "mem-lab: PASS" \
+		--forbid "[FAIL]" \
+		--forbid "PANIC:"
+
+test-fallback: $(KERNEL_BIN)
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" --kernel "$(KERNEL_BIN)" \
+		--accel "$(QEMU_ACCEL)" --cpu "$(QEMU_CPU)" \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=base memmap=fallback" \
+		--log $(BUILD_DIR)/test-fallback.log \
+		--expect "[mem-lab] x86_64 BSP reached C" \
+		--expect "boot: map source=fallback" \
+		--expect "[PASS] base.memory-map" \
+		--expect "[PASS] base.reserved-ranges" \
+		--expect "mem-lab: PASS" \
+		--forbid "[FAIL]" \
+		--forbid "PANIC:"
+
+test-negative: $(KERNEL_BIN)
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" --kernel "$(KERNEL_BIN)" \
+		--accel "$(QEMU_ACCEL)" --cpu "$(QEMU_CPU)" \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=base-fail" \
+		--log $(BUILD_DIR)/test-negative.log \
+		--expect "[PASS] base.multiboot" \
+		--expect "[FAIL] base.deliberate-failure" \
+		--expect "mem-lab: FAIL" \
+		--expect-exit 3 \
+		--forbid "mem-lab: PASS"
+
+test-exception: $(KERNEL_BIN)
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" --kernel "$(KERNEL_BIN)" \
+		--accel "$(QEMU_ACCEL)" --cpu "$(QEMU_CPU)" \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=fatal-ud" \
+		--log $(BUILD_DIR)/test-exception.log \
+		--expect "EXCEPTION: #UD invalid opcode" \
+		--expect "PANIC: fatal CPU exception" \
+		--expect-exit 3 \
+		--forbid "mem-lab: PASS"
+
+test-all:
+	@$(MAKE) --no-print-directory test
+	@$(MAKE) --no-print-directory test-fallback
+	@$(MAKE) --no-print-directory test-negative
+	@$(MAKE) --no-print-directory test-exception
+
+-include $(DEPS)
+
+clean:
+	rm -rf $(BUILD_DIR)

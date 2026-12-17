@@ -1,7 +1,8 @@
-# 实验底座 v0 设计提案
+# 实验底座 v0：设计与实现结果
 
-> 状态：提案，待确认。底座是 mem-lab 的实验基础设施，不是内存模块的发布内容。
-> 设计目标不是“功能多”，而是**启动可信任、结果可判定、边界可替换**。
+> 状态：**v0 已实现并测试（2026-12-17）**。底座是 mem-lab 的实验基础设施，
+> 不是内存模块的发布内容。设计目标不是“功能多”，而是**启动可信任、结果可判定、
+> 边界可替换**。
 >
 > 为什么需要它：内存模块要测内存地图、物理页、页表和失败注入，必须有确定的
 > 启动环境；用 Linux `.ko` 或 task-lab/kt 都会把学习目标换成另一套 API/运行时。
@@ -170,15 +171,60 @@ mem-lab/
 - 模块核心端口层存在，且 `kernel/` 在 v0 没有 include 底座私有头；
 - 底座自身在 v0 不依赖堆分配。
 
-## 8. 待确认的选择
+## 8. 已确认与当前基线
 
-1. **模块名**：暂定 `km` / `km_`，是否采用？
-2. **初期映射**：先恒等映射（本文提案），阶段 6 再切 direct map/高半区；
-   是否接受？
-3. **底座 SMP 时机**：阶段 5 再加 AP/锁/IRQ（本文提案），还是希望阶段 1 就
-   带 AP 启动？
-4. **元数据 arena**：由宿主传入静态数组（本文提案）；容量在阶段 2 根据位图/
-   buddy 元数据需求确定。
-5. **底座代码归属**：AI 搭脚手架、学习者审查；需要时学习者可替换任意部分。
+用户已确认：
 
-在这些确认前，不写阶段 1 的代码。
+- 模块名：`km` / `km_`；
+- 实验底座独立于 `kt`，v0 先落地环境；
+- 先不引入任务/调度器，专注内存。
+
+当前实现基线（后续可以演化，但改动要写进 ADR/阶段日志）：
+
+1. 初期使用恒等映射；阶段 6 再讨论高半区/direct map 切换；
+2. 阶段 5 再加 AP/锁/IRQ/per-CPU；
+3. 元数据 arena：v0 使用内核 BSS 内的 64 KiB 静态数组，页对齐；阶段 2 根据
+   位图/buddy 元数据需求调整大小和契约；
+4. 底座代码由 AI 搭脚手架、学习者审查；学习者可替换任意部分。
+
+## 9. 实现结果（2026-12-17）
+
+### 9.1 已落地内容
+
+- `arch/x86_64/boot.S`：Multiboot1、长模式、恒等映射、BSS 清零、启动栈；
+- `arch/x86_64/exception.S`、`trap.c`：256 向量桩、异常帧、#BP 返回路径、
+  致命异常现场打印、panic；
+- `arch/x86_64/link.ld`：镜像布局与 `__kernel_image_start/end`；
+- `host/main.c`：启动、内存地图打印、测试入口；
+- `host/boot.c`：Multiboot 信息校验、mmap/回退地图、保留候选、arena；
+- `host/console.c`、`serial.c`、`panic.c`、`platform.c`、`km_host.c`：
+  串口输出、panic/退出、宿主 port 实现；
+- `lib/string.c`：最小内存/字符串函数；
+- `include/km/`：`types.h`、`page.h`、`version.h`、`host.h`、`km.h`；
+- `kernel/version.c`：当前唯一核心占位（证明公共头+核心可独立参与构建）；
+- `tests/test_runner.c`、`tests/base_tests.c`、`tests/qemu_harness.py`：测试协议与
+  QEMU harness。
+
+### 9.2 实测结果
+
+- QEMU Multiboot 实际提供了内存地图：`flags=0x24f`，9 个 E820 区间；
+- 强制 `memmap=fallback` 时走 `mem_upper` 回退，得到 2 个区间；
+- 8 项自测全部通过；另有 fallback、预期失败（`selftest=base-fail`）、致命异常
+  （`selftest=fatal-ud`）三个目标；
+- 致命异常验证输出包含向量/错误码/RIP/CS/RFLAGS/RSP/SS 和 panic；
+- boot cmdline 由 QEMU 加上内核路径前缀，内核用 `str_contains` 解析自身参数；
+- 当前 Sandbox 中 `/dev/kvm` 被 EACCES 拒绝，自动回退 TCG 完成验证；KVM 路径
+  未在本实现环境中验证通过。`make test QEMU_ACCEL=kvm` 可在允许 KVM 的宿主上
+  强制验证。
+
+### 9.3 当前已知限制
+
+- 恒等映射只覆盖 0..1 GiB；地图可能报告更高地址，v0 只打印、不管理；
+  “managed 范围”由阶段 2 的 memmap 契约定义；
+- 保留候选可能重叠（例如 boot-info 与 boot-mmap 同页、cmdline 与 boot-loader-name
+  同页）；阶段 2 的 reserve 契约必须处理重叠；
+- v0 不支持 Multiboot 模块；检测到模块时显式 panic，不静默忽略；
+- console 在 v0 没有锁（无 SMP/外部中断）；阶段 5 重新定义串行化；
+- 底座暂无 release/portability 检查；核心 API 出现后补。
+
+完整过程见 [阶段 1 日志](stage-logs/stage1-base-v0.md)。

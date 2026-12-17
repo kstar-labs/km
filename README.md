@@ -1,37 +1,104 @@
 # mem-lab
 
 Kernel 内存管理学习与实验项目。目标是把物理页分配、slab、页表/vmalloc 和并发
-保护逐个做成有契约、有测试的内容，最终把核心作为独立的内存模块（暂定名 `km`）
-提供给其它裸机内核使用。
+保护逐个做成有契约、有测试的内容，最终把核心作为独立的内存模块 `km` 提供给
+其它裸机内核使用。
 
-本项目**不依赖** `task-lab`/`kt`，也不会把内存模块绑在调度器上；实验底座自建，
-核心由学习者实现，AI 提供知识地图、契约、测试、审查和对照分析。学习路线与
-协作规则见 [`MEM_LEARNING_PLAN.md`](MEM_LEARNING_PLAN.md)。
+本项目**不依赖** `task-lab`/`kt`，也没有任务和调度器；实验底座自建，核心由学习
+者实现，AI 提供知识地图、契约、测试、审查和对照分析。学习路线与协作规则见
+[`MEM_LEARNING_PLAN.md`](MEM_LEARNING_PLAN.md)。
 
 ## 当前状态（2026-12-17）
 
-阶段 0 已完成：知识地图、学习路线、avatar-next 阅读指南、独立模块 ADR 和底座
-设计提案已落盘。**还没有代码**；下一步是确认底座设计后搭阶段 1 底座，并给阶段 2
-（内存地图 + bitmap PMM）写契约和测试。
+- 阶段 0（知识地图、学习路线、avatar-next 阅读指南、独立模块 ADR）已完成。
+- 阶段 1（独立实验底座 v0）已完成并通过自测：
+  - x86_64 Multiboot1 启动、长模式、0..1 GiB 恒等映射；
+  - COM1 串口、panic、基本 IDT 异常；
+  - Multiboot 内存地图解析（QEMU 提供 mmap；支持 `mem_upper` 回退）；
+  - 内核映像、boot info、mmap、cmdline、boot loader name 的保留候选；
+  - QEMU `isa-debug-exit` 测试退出、超时与结果判定；
+  - `km` 公共边界最小头和宿主 port（panic/log/物理虚拟转换）；
+  - 没有任何 task、调度器、SMP、定时器或堆分配器。
+- **还没有 PMM/slab/页表核心 API**；阶段 2（内存地图 + bitmap PMM）尚未开始。
 
-## 从这里开始
+## 快速开始
+
+要求：`gcc`、`qemu-system-x86_64`、`python3`。`make test` 会优先尝试 KVM；如果
+`/dev/kvm` 打不开（沙箱/CI）会自动回退到 TCG。
+
+```sh
+make                  # 构建 build/kernel.bin
+make run              # QEMU 中启动并运行底座自测
+make test             # 正常路径：Multiboot mmap
+make test-fallback    # 强制 mem_upper 回退地图
+make test-negative    # 故意失败，验证失败路径与 harness
+make test-exception   # 触发 #UD，验证异常现场和 panic
+make test-all         # 运行以上四个测试
+make clean
+```
+
+也可以显式选择加速器：
+
+```sh
+make test QEMU_ACCEL=tcg
+```
+
+### 当前自测
+
+正常路径下 8 项底座测试全部 `[PASS]`：
+
+```text
+[PASS] base.km-version
+[PASS] base.multiboot
+[PASS] base.memory-map
+[PASS] base.kernel-image
+[PASS] base.metadata-arena
+[PASS] base.host-port
+[PASS] base.reserved-ranges
+[PASS] base.breakpoint-trap
+mem-lab: tests passed=8 failed=0
+mem-lab: PASS
+```
+
+## 目录
+
+```text
+MEM_LEARNING_PLAN.md      学习路线、硬规则、阶段与协作方式（主入口）
+README.md                 本文件
+docs/
+  knowledge-map.md        kernel mem 知识地图与 checkpoint
+  avatar-next-mm-reading.md
+  base-design.md          v0 底座设计与实现结果
+  adr/0001-standalone-module.md
+  stage-logs/             阶段记录
+include/km/               模块公共头（types/page/version/host）
+kernel/                   模块核心（当前只有版本占位）
+arch/x86_64/              实验底座：boot、异常、IDT、链接脚本
+host/                     实验底座：kernel_main、串口、内存地图、port 实现
+lib/                      底座自有最小字符串函数
+tests/                    测试入口、测试协议与 QEMU harness
+```
+
+## 底座边界
+
+`km` 的核心只能通过 [`include/km/host.h`](include/km/host.h) 依赖宿主。v0 提
+供四项服务：
+
+- `km_host_panic()` / `km_host_log()`；
+- `km_host_phys_to_virt()` / `km_host_virt_to_phys()`（当前是恒等映射）。
+
+底座（`arch/x86_64/`、`host/`）不属于模块发布内容；内存核心（`include/km/`、
+`kernel/`）不依赖 `kt`、启动代码或 x86 寄存器。
+
+## 文档入口
 
 1. [`MEM_LEARNING_PLAN.md`](MEM_LEARNING_PLAN.md)：目标、边界、阶段、验收、分工。
-2. [`docs/knowledge-map.md`](docs/knowledge-map.md)：kernel mem 知识地图与 checkpoint。
+2. [`docs/knowledge-map.md`](docs/knowledge-map.md)：完整知识地图与 20 个 checkpoint。
 3. [`docs/avatar-next-mm-reading.md`](docs/avatar-next-mm-reading.md)：对照 avatar-next
-   内存源码的阅读路线与审查问题。
-4. [`docs/base-design.md`](docs/base-design.md)：独立实验底座 v0 提案。
-5. [`docs/adr/0001-standalone-module.md`](docs/adr/0001-standalone-module.md)：为什么
-   独立于 `kt`，模块边界是什么。
-
-## 范围
-
-主线：boot 内存地图 → bitmap/buddy 物理页分配器 → slab/kmalloc → SMP/per-CPU →
-页表/direct map/vmalloc。概念上会覆盖 reclaim/swap/page cache/VMA/COW/DMA，
-但本轮不实现完整用户地址空间和回收体系。
-
-非目标：调度器（task-lab 已完成）、用户态/syscall/文件系统/网络/设备驱动、Linux
-内核模块、多架构移植、生产级优化。
+   内存源码的阅读路线。
+4. [`docs/base-design.md`](docs/base-design.md)：底座 v0 设计与实际结果。
+5. [`docs/stage-logs/stage1-base-v0.md`](docs/stage-logs/stage1-base-v0.md)：阶段 1
+   的实现、实测结果与踩过的坑。
 
 ## 参考
 

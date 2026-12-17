@@ -1,0 +1,38 @@
+/* SPDX-License-Identifier: MIT */
+
+#ifndef TEST_H
+#define TEST_H
+
+#include "km/types.h"
+
+/*
+ * 最小测试协议：
+ *  - 每个测试打印 [PASS] name 或 [FAIL] name: reason；
+ *  - 测试返回 false 表示失败，并用 test_runner_set_failure 记录原因；
+ *  - 最终由 main 打印总结并决定测试进程退出码。
+ *
+ * 这个协议是后续阶段测试的基础；不要用“日志里没有错误”代替显式结果。
+ */
+
+typedef bool (*test_fn_t)(void);
+
+void test_runner_reset(void);
+void test_run(const char *name, test_fn_t fn);
+void test_runner_set_failure(const char *message);
+void test_runner_summary(void);
+
+unsigned test_runner_passed(void);
+unsigned test_runner_failed(void);
+
+/* v0 底座自测；include_deliberate_failure 用于验证失败路径本身。 */
+void base_tests_run(bool include_deliberate_failure);
+
+#define TEST_CHECK(cond, message)             \
+    do {                                      \
+        if (!(cond)) {                        \
+            test_runner_set_failure(message); \
+            return false;                     \
+        }                                     \
+    } while (0)
+
+#endif /* TEST_H */
