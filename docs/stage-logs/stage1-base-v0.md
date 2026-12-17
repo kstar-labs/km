@@ -162,3 +162,9 @@ KVM 的宿主上应优先用 `QEMU_ACCEL=kvm` 复验。
 
 后续阶段 2 的契约不需要依赖 x86 页表；阶段 6/8 开始前再确认页表后端位置与
 真实验证架构。
+
+## 8. 后续变更
+
+- 阶段 3 为 buddy 的每页 order 标记把底座 metadata arena 从 64 KiB 扩为
+  256 KiB，见 [阶段 3 日志](stage3-buddy.md) 和
+  [阶段 3 ADR](../adr/0003-buddy-order-allocator.md)。

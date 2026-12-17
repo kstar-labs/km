@@ -24,9 +24,18 @@ stage-2/EPT/NPT/G-stage 提供内存侧支持。**模块只做内存抽象，不
   全部通过，`test-pmm` 已纳入 `test-all`。契约、实现和限制见
   [docs/stage2-contract.md](docs/stage2-contract.md) 与
   [docs/stage-logs/stage2-memmap-pmm.md](docs/stage-logs/stage2-memmap-pmm.md)。
-- 下一步是阶段 3（buddy）；slab/页表/内存虚拟化尚未实现。
+- **阶段 3（已完成）**：order buddy 物理页分配器已实现（与阶段 2 的 bitmap PMM
+  并存）；13 项阶段 3 测试全部通过，包含拆分/合并、空洞/保留区边界、运行时
+  reserve 重建、碎片/OOM、固定 seed 压力、真实 boot map 集成，以及公共
+  `km_buddy_check()` 不变量检查。`test-buddy` 已纳入 `test-all`。底座 metadata
+  arena 扩为 256 KiB。详见
+  [docs/stage3-contract.md](docs/stage3-contract.md)、
+  [docs/stage-logs/stage3-buddy.md](docs/stage-logs/stage3-buddy.md) 和
+  [ADR 0003](docs/adr/0003-buddy-order-allocator.md)。
+- 下一步是阶段 4（slab）；页表/内存虚拟化尚未实现。
 - 架构无关约束已记录在 [ADR 0002](docs/adr/0002-arch-independent-memory-virtualization.md)；
-  页大小改为可配置（`KM_CONFIG_PAGE_SHIFT`），并加入核心 include 边界检查。
+  页大小和 buddy max order 可配置（`KM_CONFIG_PAGE_SHIFT`、
+  `KM_CONFIG_BUDDY_MAX_ORDER`），并加入核心 include 边界检查。
 - 内存虚拟化是最终目标，初步范围/设计见
   [docs/memory-virtualization.md](docs/memory-virtualization.md)；阶段 8 前会确认
   后端位置和真实硬件验证架构。
@@ -43,8 +52,9 @@ make test             # 正常路径：Multiboot mmap
 make test-fallback    # 强制 mem_upper 回退地图
 make test-negative    # 故意失败，验证失败路径与 harness
 make test-exception   # 触发 #UD，验证异常现场和 panic
-make test-all         # 先检查核心边界，再运行全部测试（含阶段 2）
+make test-all         # 先检查核心边界，再运行底座、PMM、buddy 等全部测试
 make test-pmm         # 阶段 2：15 项内存地图 + bitmap PMM 测试
+make test-buddy       # 阶段 3：13 项 order buddy 测试
 make check-core-independence  # 只做核心 include 边界检查
 make clean
 ```
@@ -72,6 +82,10 @@ mem-lab: tests passed=8 failed=0
 mem-lab: PASS
 ```
 
+阶段 2/3 分别由 `make test-pmm`（15 项）和 `make test-buddy`（13 项）验证，
+均全部 `[PASS]`；`make test-all` 会先做核心边界检查，再串行跑底座、负向/
+回退/异常、PMM 和 buddy 全部目标。
+
 ## 目录
 
 ```text
@@ -84,9 +98,10 @@ docs/
   base-design.md          v0 底座设计与实现结果
   adr/0001-standalone-module.md
   adr/0002-arch-independent-memory-virtualization.md
+  adr/0003-buddy-order-allocator.md
   stage-logs/             阶段记录
-include/km/               模块公共头（types/config/page/version/host）
-kernel/                   模块核心（当前只有版本占位）
+include/km/               模块公共头（types/config/page/status/memmap/pmm/buddy/version/host）
+kernel/                   模块核心（memmap、bitmap PMM、buddy）
 arch/x86_64/              实验底座：boot、异常、IDT、链接脚本
 host/                     实验底座：kernel_main、串口、内存地图、port 实现
 lib/                      底座自有最小字符串函数
@@ -121,6 +136,12 @@ tests/                    测试入口、测试协议与 QEMU harness
    架构无关、页大小配置和内存虚拟化最终阶段的目标决策。
 9. [`docs/stage-logs/stage2-memmap-pmm.md`](docs/stage-logs/stage2-memmap-pmm.md)：
    阶段 2 的实现、测试、问题和当前限制。
+10. [`docs/adr/0003-buddy-order-allocator.md`](docs/adr/0003-buddy-order-allocator.md)：
+    buddy 独立 order API、表示方式和运行时 reserve 的决策。
+11. [`docs/stage3-contract.md`](docs/stage3-contract.md)：阶段 3 的 API、语义、与
+    阶段 2 的对比、测试矩阵和当前限制。
+12. [`docs/stage-logs/stage3-buddy.md`](docs/stage-logs/stage3-buddy.md)：阶段 3
+    的实现、测试、局限和下一步。
 
 ## 参考
 

@@ -22,6 +22,7 @@ KM_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
 {
     const char *cmdline;
     bool pmm_selftest;
+    bool buddy_selftest;
 
     console_init();
     console_write("\n");
@@ -35,6 +36,7 @@ KM_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     console_printf("module: km %s\n", km_version());
     cmdline = g_boot_info.cmdline;
     pmm_selftest = str_contains(cmdline, "selftest=pmm");
+    buddy_selftest = str_contains(cmdline, "selftest=buddy");
 
     if (str_contains(cmdline, "selftest=fatal-ud")) {
         console_write("selftest: triggering #UD\n");
@@ -42,7 +44,9 @@ KM_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     }
 
     test_runner_reset();
-    if (pmm_selftest)
+    if (buddy_selftest)
+        buddy_tests_run();
+    else if (pmm_selftest)
         pmm_tests_run();
     else
         base_tests_run(str_contains(cmdline, "selftest=base-fail"));

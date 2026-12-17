@@ -206,6 +206,12 @@ buddy 把空闲块按 `order` 放到 `free_area[order]`：
 - 一个 order N 的块包含 `2^N` 个连续页，起始物理地址需要 `2^N` 页对齐；
 - buddy 块内不能跨越保留区/zone 边界。
 
+> mem-lab 阶段 3 的实际实现没有用 `free_area[order]` 链表，而是用“每页 1 字节
+> order/分配标记 + used/reserved 位图”表示自由块和已分配块；语义仍是 buddy 的
+> 拆分/合并，`km_buddy_check()` 检查标记、位图、计数和最大合并。见
+> [阶段 3 契约](stage3-contract.md) 和
+> [阶段 3 ADR](adr/0003-buddy-order-allocator.md)。
+
 常见实现要素：
 
 - `free_area[order]` 链表的节点如何放在空闲页里（或放元数据表）；

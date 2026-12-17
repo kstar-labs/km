@@ -15,7 +15,8 @@
 
 #define BOOT_MAX_RANGES   64U
 #define BOOT_MAX_RESERVED 16U
-#define BOOT_ARENA_SIZE   (64U * 1024U)
+/* 256 KiB：阶段 3 buddy 为 256 MiB boot map 提供每页 1 字节 order 标记。 */
+#define BOOT_ARENA_SIZE   (256U * 1024U)
 
 struct boot_range {
     uint64_t start;

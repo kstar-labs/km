@@ -16,6 +16,7 @@
 #include "km/status.h"
 #include "km/memmap.h"
 #include "km/pmm.h"
+#include "km/buddy.h"
 #include "km/version.h"
 
 #endif /* KM_KM_H */

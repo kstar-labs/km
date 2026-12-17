@@ -6,7 +6,9 @@
 #   make test-fallback  强制 mem_upper 回退地图并自测
 #   make test-negative  故意失败，验证失败路径和 harness
 #   make test-exception 触发 #UD，验证异常现场和 panic
-#   make test-all       运行上面四个目标
+#   make test-pmm       阶段 2：memmap + bitmap PMM 自测
+#   make test-buddy     阶段 3：order buddy 自测
+#   make test-all       核心边界检查 + 全部测试目标
 #   make clean
 
 SHELL            := /bin/bash
@@ -54,9 +56,11 @@ C_SRCS := \
 	kernel/version.c \
 	kernel/memmap.c \
 	kernel/pmm.c \
+	kernel/buddy.c \
 	tests/test_runner.c \
 	tests/base_tests.c \
-	tests/pmm_tests.c
+	tests/pmm_tests.c \
+	tests/buddy_tests.c
 
 ASM_SRCS := arch/x86_64/boot.S arch/x86_64/exception.S
 
@@ -69,7 +73,7 @@ QEMU_BASE := -machine q35 -accel $(QEMU_ACCEL) -cpu $(QEMU_CPU) -smp 1 -m 256M \
              -display none -monitor none -no-reboot \
              -device isa-debug-exit,iobase=0xf4,iosize=0x04
 
-.PHONY: all kernel run test test-fallback test-negative test-exception test-pmm test-all check-core-independence clean
+.PHONY: all kernel run test test-fallback test-negative test-exception test-pmm test-buddy test-all check-core-independence clean
 
 all: kernel
 
@@ -190,12 +194,40 @@ test-pmm: check-core-independence $(KERNEL_BIN)
 		--forbid "[FAIL]" \
 		--forbid "PANIC:"
 
+# 阶段 3：buddy 物理页分配器自测。
+test-buddy: check-core-independence $(KERNEL_BIN)
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" --kernel "$(KERNEL_BIN)" \
+		--accel "$(QEMU_ACCEL)" --cpu "$(QEMU_CPU)" \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=buddy" \
+		--log $(BUILD_DIR)/test-buddy.log \
+		--expect "[mem-lab] x86_64 BSP reached C" \
+		--expect "boot: map source=multiboot-mmap" \
+		--expect "[PASS] buddy.metadata-size" \
+		--expect "[PASS] buddy.init-errors" \
+		--expect "[PASS] buddy.alloc-split-coalesce" \
+		--expect "[PASS] buddy.range-boundaries" \
+		--expect "[PASS] buddy.initial-reserved" \
+		--expect "[PASS] buddy.fragmentation" \
+		--expect "[PASS] buddy.reserve" \
+		--expect "[PASS] buddy.reserve-busy" \
+		--expect "[PASS] buddy.free-errors" \
+		--expect "[PASS] buddy.zero-address" \
+		--expect "[PASS] buddy.multiple-instances" \
+		--expect "[PASS] buddy.stress" \
+		--expect "[PASS] buddy.boot-map" \
+		--expect "mem-lab: PASS" \
+		--forbid "[FAIL]" \
+		--forbid "PANIC:"
+
 test-all: check-core-independence
 	@$(MAKE) --no-print-directory test
 	@$(MAKE) --no-print-directory test-fallback
 	@$(MAKE) --no-print-directory test-negative
 	@$(MAKE) --no-print-directory test-exception
 	@$(MAKE) --no-print-directory test-pmm
+	@$(MAKE) --no-print-directory test-buddy
 
 -include $(DEPS)
 

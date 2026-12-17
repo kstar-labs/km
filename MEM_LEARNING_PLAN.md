@@ -4,7 +4,8 @@
 > `docs/knowledge-map.md`；需要对照 Avatar 代码时读
 > `docs/avatar-next-mm-reading.md`。**当前代码和测试优先于旧文档。**
 >
-> **当前进度：阶段 0、1、2 已完成（阶段 2 的 15 项测试通过）；下一步阶段 3。**
+> **当前进度：阶段 0、1、2、3 已完成（阶段 2 的 15 项、阶段 3 的 13 项测试
+> 通过）；下一步阶段 4。**
 > **最终目标：阶段 8 内存虚拟化（架构无关的 stage-2/EPT/G-stage 内存侧支持）。**
 >
 > 已确认的方向：mem-lab 独立于 task-lab/kt；实验底座自建；模块名 `km`；模块
@@ -232,6 +233,11 @@ buddy 合并；保留区/边界不能参与合并；统计和调试不变量。
 - 与阶段 2 对比：哪些接口/统计/失败语义保持一致，为什么。
 
 **不做**：zone、migratetype、watermark、compaction、per-CPU 页缓存、NUMA。
+
+**状态**：已完成（2026-12-17）。新增 `km_buddy`（与 `km_pmm` 并存）、order
+标记数组表示、`km_buddy_check()` 不变量检查；13 项测试通过，含随机压力、
+碎片和真实 boot map 集成。底座 metadata arena 扩为 256 KiB。实现/限制见
+`docs/stage-logs/stage3-buddy.md`，契约见 `docs/stage3-contract.md`。
 
 ### 阶段 4：slab/kmalloc
 
@@ -485,6 +491,15 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
     [阶段 2 日志](docs/stage-logs/stage2-memmap-pmm.md)；
   - `test-all`、`check-core-independence` 通过；KVM 在当前沙箱仍被 EACCES
     拒绝，功能验证在 TCG 下完成，KVM 路径未在本环境验证通过。
+- **阶段 3（order buddy）**：
+  - 新增 `km_buddy`，与阶段 2 的 `km_pmm` 并列；不替换精确连续页数分配；
+  - order `0..KM_BUDDY_MAX_ORDER`，最小足够 order → 最低地址，拆分/合并；
+  - 每页 order 标记 + used/reserved 位图，释放绑定原 block/order；
+  - 运行时 reserve 重建自由块，保留已分配 block；`km_buddy_check()` 检查不变量；
+  - 13 项 `buddy.*` 测试（含压力、碎片、真实 boot map）通过；
+  - metadata arena 扩为 256 KiB；`test-buddy` 已纳入 `test-all`；
+  - 契约/实现/限制见 [阶段 3 契约](docs/stage3-contract.md) 与
+    [阶段 3 日志](docs/stage-logs/stage3-buddy.md)。
 - 用户补充要求（架构无关、内存虚拟化终极目标）已写入 ADR 0002；页大小可配置，
   内存虚拟化范围/阶段 8 设计见
   [内存虚拟化](docs/memory-virtualization.md)（范围已确认：只做内存抽象，
@@ -492,8 +507,9 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 
 **下一步**：
 
-1. 学习者审查阶段 2 实现（`kernel/memmap.c`、`kernel/pmm.c`、测试和阶段日志）；
-2. AI 编写阶段 3（buddy）契约/测试并实现，学习者审查；
+1. 学习者审查阶段 2/3 实现（`kernel/memmap.c`、`kernel/pmm.c`、
+   `kernel/buddy.c`、测试和阶段日志）；
+2. AI 编写阶段 4（slab/kmalloc）契约/测试并实现，学习者审查；
 3. 阶段 6 开始前确认页表后端边界；阶段 8 开始前确认后端位置、真实后端和验证
    架构。
 
@@ -503,10 +519,13 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 - [avatar-next 内存子系统阅读指南](docs/avatar-next-mm-reading.md)
 - [独立模块 ADR](docs/adr/0001-standalone-module.md)
 - [架构无关与内存虚拟化 ADR](docs/adr/0002-arch-independent-memory-virtualization.md)
+- [buddy order 分配器 ADR](docs/adr/0003-buddy-order-allocator.md)
 - [内存虚拟化设计与知识地图](docs/memory-virtualization.md)
 - [底座设计提案](docs/base-design.md)
 - [阶段 2 契约](docs/stage2-contract.md)
 - [阶段 2 日志](docs/stage-logs/stage2-memmap-pmm.md)
+- [阶段 3 契约](docs/stage3-contract.md)
+- [阶段 3 日志](docs/stage-logs/stage3-buddy.md)
 - avatar-next 本地源码（相对路径 `../avatar-next/`）：
   - `include/mm/pmm.h`、`kernel/mm/pmm.c`
   - `include/mm/kmalloc.h`、`kernel/mm/kmalloc.c`

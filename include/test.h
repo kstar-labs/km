@@ -30,6 +30,9 @@ void base_tests_run(bool include_deliberate_failure);
 /* 阶段 2：内存地图归一化 + bitmap PMM 自测。 */
 void pmm_tests_run(void);
 
+/* 阶段 3：order 化 buddy 物理页分配器自测。 */
+void buddy_tests_run(void);
+
 #define TEST_CHECK(cond, message)             \
     do {                                      \
         if (!(cond)) {                        \
