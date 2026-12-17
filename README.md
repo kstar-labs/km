@@ -64,12 +64,15 @@ stage-2/EPT/NPT/G-stage 提供内存侧支持。**模块只做内存抽象，不
 - **阶段 5（并发集成）进行中**：旧的 5a-1 CPU spinlock/IRQ/per-CPU 原型已从
   km 发布面撤回，km 保持纯内存、无锁；新增 STB 单头发布
   `make single-header` / `make check-single-header`。集成在
-  `task_lab_demo/kt-demo`（x86_64, 4 CPU）进行：kt 锁在调用点外部串行化 km，
-  PMM 已完成 `km-pmm ops=400 free=256` 的真实 SMP 压测；buddy/slab、远端
-  释放、页表并发、TLB 和 per-CPU 缓存仍待做。决策/流程见
+  `task_lab_demo/kt-demo`（x86_64）进行：PMM 已改为 per-CPU 页缓存
+  （本地 cache 32 页、批量 refill 16 页），热路径只锁本 CPU；4 CPU 下 592 次
+  alloc/free 只有 25 次进入中央锁，8 CPU 通过；远端释放、缓存空/满边界也已
+  覆盖。中央 km PMM 仍由外部单锁串行化；buddy/slab、去锁负向验证、页表并发、
+  TLB 和 per-CPU slab 缓存仍待做。决策/流程见
   [ADR 0009](docs/adr/0009-km-stb-kt-integration.md)、
-  [阶段 5 契约](docs/stage5-contract.md) 和
-  [阶段 5 日志](docs/stage-logs/stage5-kt-stb-release.md)。
+  [阶段 5 契约](docs/stage5-contract.md)、
+  [STB/集成日志](docs/stage-logs/stage5-kt-stb-release.md) 和
+  [per-CPU 页缓存日志](docs/stage-logs/stage5-percpu-cache.md)。
 - 下一步：阶段 5 余下的 buddy/slab SMP 压力、页表并发和 TLB 集成；之后是
   真实页表激活、vmalloc/VA 和高层缺页/COW；format pack（x86 LA57、
   RISC-V Sv48/Sv57）可并行。
@@ -148,9 +151,9 @@ make check-single-header  # 最小 host stub + -nostdinc 独立编译/链接
   `km_host_phys_to_virt`、`km_host_virt_to_phys`；不包含 CPU 锁/IRQ/scheduler；
 - 实际使用示例在
   [`task_lab_demo/kt-demo`](../task_lab_demo/kt-demo/README.md)：4 CPU 任务用
-  kt spinlock 外部串行化 km PMM 分配/释放；
+  per-CPU 页缓存；局部 cache 之外只有 refill/drain 才进入中央 PMM 锁；
 - 迭代流程：mem-lab 修改 → `make single-header`/`check-single-header` → 覆盖
-  demo 的 `km/km.h` → demo 跑通 → 再提交/发布。更详细流程见
+  demo 的 `host/include/km.h` → demo 跑通 → 再提交/发布。更详细流程见
   [阶段 5 契约](docs/stage5-contract.md)。
 
 ## 目录
@@ -246,7 +249,9 @@ tests/                    测试入口、测试协议与 QEMU harness
 26. [`docs/stage5-contract.md`](docs/stage5-contract.md)：阶段 5 的边界、
     迭代流程、拆分和当前验证。
 27. [`docs/stage-logs/stage5-kt-stb-release.md`](docs/stage-logs/stage5-kt-stb-release.md)：
-    阶段 5a-1 撤回、STB 发布和 kt-demo PMM 压测日志。
+    阶段 5a-1 撤回、STB 发布和初始 kt-demo PMM 压测日志。
+28. [`docs/stage-logs/stage5-percpu-cache.md`](docs/stage-logs/stage5-percpu-cache.md)：
+    demo per-CPU 页缓存、远端释放、缓存边界和 4/8 CPU 验证日志。
 
 ## 参考
 

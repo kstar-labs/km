@@ -5,6 +5,8 @@
 - 关联：[学习计划](../../MEM_LEARNING_PLAN.md)、
   [阶段 5 契约](../stage5-contract.md)、
   [ADR 0009](../adr/0009-km-stb-kt-integration.md)
+- 后续：demo 文件布局已调整，并实现了 per-CPU 页缓存/远端释放；见
+  [per-CPU 页缓存日志](stage5-percpu-cache.md)。本文保留当时的布局和验证记录。
 
 ## 1. 用户决定
 

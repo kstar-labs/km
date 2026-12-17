@@ -26,11 +26,13 @@ per-CPU 索引。用户指出这些属于 CPU 运行时，不属于内存模块�
    `build/single-header/km.h`；`make check-single-header` 在 `-nostdinc` 下
    用最小 host stub 验证独立编译/链接。
 3. **kt-demo 是集成试验场。** `task_lab_demo/kt-demo` 以 vendored 发布头
-   `km/km.h` 使用 km；不修改 task-lab/kt 源仓库。demo 以 `host/km_impl.c`
-   作为唯一 `KM_IMPLEMENTATION` TU，并以 `libkm.a` 独立归档。
-4. **并发由 kt 提供，先做外部串行化。** demo 用 `kt_spin_lock_irqsave` 包住
-   km 调用；km 内部不加锁。PMM 的实际 4 CPU 压测先落地，buddy/slab、页表锁
-   和 TLB shootdown 后续逐步补。
+   `host/include/km.h` 使用 km；不修改 task-lab/kt 源仓库。demo 以
+   `host/km_impl.c` 作为唯一 `KM_IMPLEMENTATION` TU，并以 `libkm.a` 独立归档。
+4. **并发由 kt 提供，先做外部串行化，再做集成层 per-CPU 缓存。** demo 最初
+   用 `kt_spin_lock_irqsave` 包住每次 km 调用；PMM 随后改为 per-CPU 页缓存：
+   热路径只拿本 CPU cache lock，只有 refill/drain/满 cache 才进入中央 PMM 锁。
+   km 内部仍不加锁。PMM 在 4/8 CPU 上已验证，含远端释放和缓存边界；buddy/slab、
+   页表锁和 TLB shootdown 后续逐步补。
 5. **5a-1 CPU 原语从当前树撤回。** git 历史/tag 作为被否决原型保留；当前
    文档与发布面不包含。
 6. **回写规则。** demo 中先验证修复；如果是 km 算法/发布面的问题，回 mem-lab
@@ -41,7 +43,10 @@ per-CPU 索引。用户指出这些属于 CPU 运行时，不属于内存模块�
 
 - km 可独立在 mem-lab 测试并通过单头被其它宿主消费；
 - kt 的参考 demo 能直接验证 km 与真实 SMP 任务/锁的配合，不污染 kt 发布面；
-- km 当前不是内部线程安全的，调用者必须串行化；
+- km 当前不是内部线程安全的，调用者必须串行化；per-CPU 页缓存是 demo 集成
+  层优化，不是 km 的发布 API；
+- 当前中央 PMM 仍由单个外部锁串行化；per-CPU cache 把每次操作抢锁降为批量
+  refill/drain 时才抢锁；
 - 单头生成器需要处理跨源 file-local static 重名；未来新增 static 对象冲突
   需要扩展并对单头做编译检查；
 - per-CPU 缓存若留在 km，需要可注入 sync/CPU provider 或显式缓存对象；不能

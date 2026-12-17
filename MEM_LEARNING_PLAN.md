@@ -5,8 +5,8 @@
 > `docs/avatar-next-mm-reading.md`。**当前代码和测试优先于旧文档。**
 >
 > **当前进度：阶段 0–4、6a/6b/6c 已完成；阶段 5 进行中：km 无锁 + STB 单头
->发布，kt-demo x86 4 CPU 上已完成 PMM 外部串行化压力，buddy/slab、远端
->释放、页表并发和 TLB 仍待做。**
+>发布，kt-demo x86 上 PMM 已做 per-CPU 页缓存/远端释放/缓存边界，4/8 CPU
+>通过；buddy/slab、页表并发和 TLB 仍待做。**
 > **最终目标：阶段 8 内存虚拟化（架构无关的 stage-2/EPT/G-stage 内存侧支持）。**
 >
 > 已确认的方向：模块名 `km`；**架构无关**；**只做内存抽象，不做 VMM/vCPU**；
@@ -277,11 +277,12 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 
 - **5-kt-1**：撤回 km 内 CPU 锁/IRQ/per-CPU 原语；STB 单头发布与独立检查；
   kt-demo 集成和 km 烟测。**已完成**。
-- **5-kt-2**：kt 外部串行化下的 SMP 压力。PMM 已在 4 CPU 完成；buddy、slab
-  待做。
-- **5-kt-3**：远端释放和删除锁的负向验证。
+- **5-kt-2**：kt 宿主下的 SMP 压力。PMM 的 per-CPU 页缓存、远端释放、
+  缓存空/满边界已经在 4/8 CPU 完成；buddy、slab 待做。
+- **5-kt-3**：删除中央锁的负向验证。
 - **5-kt-4**：页表 map/unmap/range 的 kt 侧锁与销毁/失效路径。
-- **5-kt-5**：per-CPU 缓存/统计/回灌，或明确留在集成层。
+- **5-kt-5**：per-CPU slab 缓存/统计/回灌，或决定是否把 PMM 页缓存提升为
+  km 可选 API（当前只在 demo 集成层）。
 - **5-kt-6**：per-CPU TLB 批次和跨 CPU shootdown 的 kt 集成。
 
 **验收**：
@@ -328,7 +329,7 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 page walk、页面粒度 map/unmap、表页分配/清零/回滚、大页拆分、范围和根表
 生命周期。当前六种格式：x86_64 4-level/EPT、AArch64 4K/stage-2、RISC-V
 Sv39/Sv39x4 G-stage。15 项测试通过。阶段 5 进行中（STB/kt-demo 集成，
-PMM 4 CPU 压力通过）；真实页表激活/TLB shootdown、vmalloc 仍待做。
+PMM per-CPU 页缓存 4/8 CPU 通过）；真实页表激活/TLB shootdown、vmalloc 仍待做。
 
 ### 阶段 7（可选，后续项目）：页生命周期与用户地址空间
 
@@ -536,11 +537,13 @@ PMM 4 CPU 压力通过）；真实页表激活/TLB shootdown、vmalloc 仍待做
 - **阶段 5（并发集成，进行中）**：
   - 5a-1 的 CPU spinlock/IRQ/per-CPU 实现从 km 发布面撤回；km 保持无锁；
   - STB 单头发布：`make single-header` / `make check-single-header`；
-  - `task_lab_demo/kt-demo` 4 CPU：kt spinlock 包住 km PMM 分配/释放，
-    `km-pmm ops=400 free=256` 通过；
-  - buddy/slab、远端释放、页表并发、TLB shootdown、per-CPU 缓存待做；
+  - `task_lab_demo/kt-demo`：PMM 已从每次全局锁改为 per-CPU 页缓存，
+    4/8 CPU、远端释放和缓存空/满边界通过；4 CPU 下 592 次本地 alloc/free
+    只有 25 次进入中央锁；
+  - buddy/slab、页表并发、TLB shootdown、per-CPU slab 缓存待做；
   - 文档见 [阶段 5 契约](docs/stage5-contract.md)、
-    [阶段 5 日志](docs/stage-logs/stage5-kt-stb-release.md) 和
+    [STB/集成日志](docs/stage-logs/stage5-kt-stb-release.md)、
+    [per-CPU 页缓存日志](docs/stage-logs/stage5-percpu-cache.md) 和
     [ADR 0009](docs/adr/0009-km-stb-kt-integration.md)。
 - **阶段 6a（页表几何/page walk）**：
   - 架构无关 geometry：运行时级数、每级索引 shift/bits、根表 bytes/align；
@@ -614,7 +617,8 @@ PMM 4 CPU 压力通过）；真实页表激活/TLB shootdown、vmalloc 仍待做
 - [阶段 6c 契约](docs/stage6c-contract.md)
 - [阶段 6c 日志](docs/stage-logs/stage6c-range-root.md)
 - [阶段 5 契约](docs/stage5-contract.md)
-- [阶段 5 日志](docs/stage-logs/stage5-kt-stb-release.md)
+- [阶段 5 STB/集成日志](docs/stage-logs/stage5-kt-stb-release.md)
+- [阶段 5 per-CPU 页缓存日志](docs/stage-logs/stage5-percpu-cache.md)
 - avatar-next 本地源码（相对路径 `../avatar-next/`）：
   - `include/mm/pmm.h`、`kernel/mm/pmm.c`
   - `include/mm/kmalloc.h`、`kernel/mm/kmalloc.c`
