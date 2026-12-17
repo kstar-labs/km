@@ -4,9 +4,9 @@
 > `docs/knowledge-map.md`；需要对照 Avatar 代码时读
 > `docs/avatar-next-mm-reading.md`。**当前代码和测试优先于旧文档。**
 >
-> **当前进度：阶段 0–4 已完成；阶段 6a（page walk）和 6b（页面粒度
->map/unmap、大页拆分、EPT/stage-2 格式）已完成；阶段 5（并发/per-CPU）
->仍待做。下一步范围级 map/unmap、根表分配/销毁与真实激活。**
+> **当前进度：阶段 0–4 已完成；6a/6b/6c（page walk、map/unmap、大页拆分、
+>范围事务、根表生命周期、EPT/stage-2）已完成；阶段 5（并发/per-CPU）
+>仍待做。下一步阶段 5 与 TLB 批次，随后真实激活；format pack 可并行。**
 > **最终目标：阶段 8 内存虚拟化（架构无关的 stage-2/EPT/G-stage 内存侧支持）。**
 >
 > 已确认的方向：mem-lab 独立于 task-lab/kt；实验底座自建；模块名 `km`；模块
@@ -316,13 +316,12 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 **不做**：用户进程/VMA/缺页/COW、swap、mmap 文件映射（只在知识地图和可选阶段）；
 内存虚拟化二级译（阶段 8）。
 
-**状态（6a/6b）**：用户要求先做虚拟内存，已完成页表几何、PTE codec、只读
-page walk、页面粒度 map/unmap、表页分配/清零/回滚、大页拆分。当前六种格式：
-x86_64 4-level/EPT、AArch64 4K/stage-2、RISC-V Sv39/Sv39x4 G-stage。
-11 项测试通过。范围级 map/unmap、根表生命周期、真实页表激活/TLB shootdown、
-vmalloc 及阶段 5 并发仍待做；见 `docs/stage6a-contract.md`、
-`docs/stage6b-contract.md`、`docs/stage-logs/stage6a-pagewalk.md`、
-`docs/stage-logs/stage6b-map-unmap.md`、ADR 0005/0006。
+**状态（6a/6b/6c）**：用户要求先做虚拟内存，已完成页表几何、PTE codec、只读
+page walk、页面粒度 map/unmap、表页分配/清零/回滚、大页拆分、范围和根表
+生命周期。当前六种格式：x86_64 4-level/EPT、AArch64 4K/stage-2、RISC-V
+Sv39/Sv39x4 G-stage。15 项测试通过。真实页表激活/TLB shootdown、vmalloc 及
+阶段 5 并发仍待做；见 `docs/stage6a-contract.md`、`docs/stage6b-contract.md`、
+`docs/stage6c-contract.md` 及其日志和 ADR 0005/0006/0007。
 
 ### 阶段 7（可选，后续项目）：页生命周期与用户地址空间
 
@@ -548,6 +547,16 @@ vmalloc 及阶段 5 并发仍待做；见 `docs/stage6a-contract.md`、
   - 文档见 [阶段 6b 契约](docs/stage6b-contract.md)、
     [阶段 6b 日志](docs/stage-logs/stage6b-map-unmap.md) 和
     [ADR 0006](docs/adr/0006-page-table-page-ops-map-split.md)。
+- **阶段 6c（范围 map/unmap + 根表生命周期）**：
+  - 范围 map 预检、失败回滚；范围 unmap 的边界大页拆分、只读校验、清除、
+    TLB 回调和空表回收；
+  - 1G→2M→4K 二级拆分及二次失败回滚；
+  - 根表分配/销毁和整棵树销毁，根表所有权标记；
+  - 高 canonical 范围测试（x86/AArch64/RISC-V Sv39）；
+  - 15 项 `pgtable.*` 测试通过；
+  - 文档见 [阶段 6c 契约](docs/stage6c-contract.md)、
+    [阶段 6c 日志](docs/stage-logs/stage6c-range-root.md) 和
+    [ADR 0007](docs/adr/0007-range-map-unmap-root-lifecycle.md)。
 - 用户补充要求（架构无关、内存虚拟化终极目标）已写入 ADR 0002；页大小可配置，
   内存虚拟化范围/阶段 8 设计见
   [内存虚拟化](docs/memory-virtualization.md)（范围已确认：只做内存抽象，
@@ -555,11 +564,12 @@ vmalloc 及阶段 5 并发仍待做；见 `docs/stage6a-contract.md`、
 
 **下一步**：
 
-1. 学习者审查阶段 2–4 与 6a/6b 实现（页分配器、slab、页表后端、map/unmap
-   和测试）；
-2. 下一步补范围级 map/unmap、根表分配/销毁、真实页表激活/TLB shootdown，
-   随后补阶段 5 的并发/per-CPU；
-3. 阶段 8 开始前确认 x86 EPT、AArch64 stage-2 等二级后端和真实验证架构。
+1. 学习者审查阶段 2–4 与 6a/6b/6c 实现（范围事务、根表生命周期、1G 拆分、
+   页表后端和测试）；
+2. AI 编写阶段 5 并发/per-CPU 和 TLB 失效批次，随后做真实 x86_64 激活；
+3. format pack 可作为独立低风险批次补 x86 LA57、RISC-V Sv48/Sv57，再按目标
+   决定 AArch64 16K/64K；
+4. 阶段 8 开始前确认 x86 EPT、AArch64 stage-2 等二级后端和真实验证架构。
 
 ## 10. 参考资料
 
@@ -571,6 +581,7 @@ vmalloc 及阶段 5 并发仍待做；见 `docs/stage6a-contract.md`、
 - [slab 页后端选择 ADR](docs/adr/0004-slab-page-provider-choice.md)
 - [页表几何/后端 ADR](docs/adr/0005-page-table-geometry-backends.md)
 - [页表页/map/unmap ADR](docs/adr/0006-page-table-page-ops-map-split.md)
+- [范围/根表生命周期 ADR](docs/adr/0007-range-map-unmap-root-lifecycle.md)
 - [内存虚拟化设计与知识地图](docs/memory-virtualization.md)
 - [底座设计提案](docs/base-design.md)
 - [阶段 2 契约](docs/stage2-contract.md)
@@ -583,6 +594,8 @@ vmalloc 及阶段 5 并发仍待做；见 `docs/stage6a-contract.md`、
 - [阶段 6a 日志](docs/stage-logs/stage6a-pagewalk.md)
 - [阶段 6b 契约](docs/stage6b-contract.md)
 - [阶段 6b 日志](docs/stage-logs/stage6b-map-unmap.md)
+- [阶段 6c 契约](docs/stage6c-contract.md)
+- [阶段 6c 日志](docs/stage-logs/stage6c-range-root.md)
 - avatar-next 本地源码（相对路径 `../avatar-next/`）：
   - `include/mm/pmm.h`、`kernel/mm/pmm.c`
   - `include/mm/kmalloc.h`、`kernel/mm/kmalloc.c`

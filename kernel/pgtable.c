@@ -64,6 +64,7 @@ km_status_t km_pgtable_init(struct km_pgtable *table, const struct km_page_forma
 
     table->format = format;
     table->root_pa = root_pa;
+    table->root_owned = false;
     return KM_OK;
 }
 
@@ -614,4 +615,638 @@ km_status_t km_pgtable_unmap_page(struct km_pgtable *table,
     if (table == NULL)
         return KM_ERR_INVALID;
     return unmap_page_impl(table, pages, va);
+}
+
+/* ── 根表生命周期 ─────────────────────────────────────────── */
+
+static bool format_ops_valid(const struct km_page_format *format)
+{
+    if (format == NULL || format->geometry == NULL || format->ops == NULL)
+        return false;
+    if (format->ops->decode == NULL || format->ops->validate_va == NULL)
+        return false;
+    return geometry_valid(format->geometry);
+}
+
+km_status_t km_pgtable_alloc_root(struct km_pgtable *table,
+                                  const struct km_page_format *format,
+                                  const struct km_pgtable_page_ops *pages)
+{
+    const struct km_page_geometry *geometry;
+    uint64_t root_pa = 0;
+    uint64_t *root;
+    km_status_t status;
+
+    if (table == NULL || !format_ops_valid(format))
+        return KM_ERR_INVALID;
+    if (format->ops->encode == NULL || pages == NULL ||
+        pages->alloc_table == NULL || pages->free_table == NULL)
+        return KM_ERR_INVALID;
+
+    geometry = format->geometry;
+    status = pages->alloc_table(pages->ctx, (size_t)geometry->root_bytes,
+                                (size_t)geometry->root_align, &root_pa);
+    if (status != KM_OK)
+        return status;
+    if (root_pa == 0 || (root_pa & (geometry->root_align - 1U)) != 0) {
+        pages->free_table(pages->ctx, root_pa, (size_t)geometry->root_bytes);
+        return KM_ERR_INVALID;
+    }
+    root = (uint64_t *)km_host_phys_to_virt(root_pa);
+    if (root == NULL) {
+        pages->free_table(pages->ctx, root_pa, (size_t)geometry->root_bytes);
+        return KM_ERR_INVALID;
+    }
+    zero_table_bytes(root, (size_t)geometry->root_bytes);
+
+    table->format = format;
+    table->root_pa = root_pa;
+    table->root_owned = true;
+    return KM_OK;
+}
+
+static km_status_t destroy_entries(const struct km_page_geometry *geometry,
+                                   const struct km_page_backend_ops *ops,
+                                   const struct km_pgtable_page_ops *pages,
+                                   uint64_t *table, unsigned level)
+{
+    size_t count = (size_t)1U << geometry->level[level].index_bits;
+    uint64_t base_page = base_page_bytes(geometry);
+    km_status_t status;
+
+    for (size_t i = 0; i < count; i++) {
+        uint64_t entry = table[i];
+        struct km_pte_decoded decoded;
+
+        decoded.kind = KM_PTE_ABSENT;
+        decoded.pa = 0;
+        status = ops->decode(geometry, entry, level, &decoded);
+        if (status != KM_OK)
+            return status;
+
+        if (decoded.kind == KM_PTE_ABSENT)
+            continue;
+        if (decoded.kind == KM_PTE_LEAF) {
+            table[i] = 0;
+            continue;
+        }
+        if (decoded.kind != KM_PTE_TABLE || level == 0)
+            return KM_ERR_INVALID;
+        if (decoded.pa == 0 || (decoded.pa & (base_page - 1U)) != 0)
+            return KM_ERR_INVALID;
+        {
+            uint64_t *child = (uint64_t *)km_host_phys_to_virt(decoded.pa);
+            if (child == NULL)
+                return KM_ERR_INVALID;
+            status = destroy_entries(geometry, ops, pages, child, level - 1U);
+            if (status != KM_OK)
+                return status;
+            pages->free_table(pages->ctx, decoded.pa,
+                              table_bytes_for(geometry, level - 1U));
+            table[i] = 0;
+        }
+    }
+    return KM_OK;
+}
+
+km_status_t km_pgtable_destroy(struct km_pgtable *table,
+                               const struct km_pgtable_page_ops *pages)
+{
+    const struct km_page_geometry *geometry;
+    uint64_t *root;
+    km_status_t status;
+
+    if (table == NULL || !format_ops_valid(table->format))
+        return KM_ERR_INVALID;
+    if (pages == NULL || pages->free_table == NULL)
+        return KM_ERR_INVALID;
+    geometry = table->format->geometry;
+    if (table->root_pa == 0 ||
+        (table->root_pa & (geometry->root_align - 1U)) != 0)
+        return KM_ERR_INVALID;
+    root = (uint64_t *)km_host_phys_to_virt(table->root_pa);
+    if (root == NULL)
+        return KM_ERR_INVALID;
+
+    status = destroy_entries(geometry, table->format->ops, pages, root,
+                             geometry->levels - 1U);
+    if (status != KM_OK)
+        return status;
+
+    if (table->root_owned) {
+        pages->free_table(pages->ctx, table->root_pa,
+                          (size_t)geometry->root_bytes);
+        table->root_pa = 0;
+        table->root_owned = false;
+    } else {
+        zero_table_bytes(root, (size_t)geometry->root_bytes);
+    }
+    return KM_OK;
+}
+
+/* ── 范围 map/unmap ───────────────────────────────────────── */
+
+static km_status_t validate_base_range(const struct km_page_geometry *geometry,
+                                       const struct km_page_backend_ops *ops,
+                                       uint64_t va, uint64_t size)
+{
+    uint64_t base_page = base_page_bytes(geometry);
+    uint64_t end;
+
+    if (size == 0 || (size & (base_page - 1U)) != 0 || (va & (base_page - 1U)) != 0)
+        return KM_ERR_INVALID;
+    if (size > ~(uint64_t)0 - va)
+        return KM_ERR_INVALID;
+    end = va + size;
+    for (uint64_t pa = va; pa < end; pa += base_page) {
+        if (ops->validate_va(geometry, pa) != KM_OK)
+            return KM_ERR_INVALID;
+    }
+    return KM_OK;
+}
+
+km_status_t km_pgtable_map_range(struct km_pgtable *table,
+                                 const struct km_pgtable_page_ops *pages,
+                                 uint64_t va, uint64_t pa, uint64_t size,
+                                 const struct km_pte_attrs *attrs)
+{
+    const struct km_page_geometry *geometry;
+    const struct km_page_backend_ops *ops;
+    uint64_t base_page;
+    uint64_t offset;
+    uint64_t end;
+    km_status_t status;
+
+    if (!modify_args_valid(table, pages) || attrs == NULL)
+        return KM_ERR_INVALID;
+    geometry = table->format->geometry;
+    ops = table->format->ops;
+    if (ops->encode == NULL)
+        return KM_ERR_INVALID;
+    base_page = base_page_bytes(geometry);
+    if (size == 0)
+        return KM_ERR_INVALID;
+    if ((size & (base_page - 1U)) != 0 || (va & (base_page - 1U)) != 0 ||
+        (pa & (base_page - 1U)) != 0)
+        return KM_ERR_ALIGN;
+    if (size > ~(uint64_t)0 - va || size > ~(uint64_t)0 - pa)
+        return KM_ERR_INVALID;
+    status = validate_base_range(geometry, ops, va, size);
+    if (status != KM_OK)
+        return status;
+
+    end = va + size;
+    for (uint64_t probe = va; probe < end; probe += base_page) {
+        struct km_pgtable_walk_result result;
+
+        status = km_pgtable_walk(table, probe, &result);
+        if (status != KM_OK)
+            return status;
+        if (result.mapped)
+            return KM_ERR_BUSY;
+    }
+
+    for (offset = 0; offset < size; offset += base_page) {
+        status = km_pgtable_map_page(table, pages, va + offset, pa + offset, attrs);
+        if (status != KM_OK) {
+            for (uint64_t undo = 0; undo < offset; undo += base_page) {
+                (void)km_pgtable_unmap_page(table, pages, va + undo);
+            }
+            return status;
+        }
+    }
+    return KM_OK;
+}
+
+struct pg_path {
+    uint64_t *tables[KM_PGTABLE_MAX_LEVELS];
+    unsigned indexes[KM_PGTABLE_MAX_LEVELS];
+    unsigned leaf_level;
+    struct km_pte_decoded leaf;
+    bool mapped;
+};
+
+struct pg_split_flush {
+    uint64_t va;
+    uint64_t size;
+};
+
+/* 找到 va 所在的叶项；不拆分、不修改页表。 */
+static km_status_t find_leaf_path(const struct km_pgtable *table,
+                                  const struct km_page_geometry *geometry,
+                                  const struct km_page_backend_ops *ops, uint64_t va,
+                                  struct pg_path *path)
+{
+    uint64_t table_pa = table->root_pa;
+    uint64_t *entries;
+    int level;
+
+    path->mapped = false;
+    entries = (uint64_t *)km_host_phys_to_virt(table_pa);
+    if (entries == NULL)
+        return KM_ERR_INVALID;
+
+    for (level = (int)geometry->levels - 1; level >= 0; level--) {
+        unsigned index = level_index(&geometry->level[level], va);
+        uint64_t entry = entries[index];
+        struct km_pte_decoded decoded;
+
+        path->tables[level] = entries;
+        path->indexes[level] = index;
+        decoded.kind = KM_PTE_ABSENT;
+        decoded.pa = 0;
+        if (ops->decode(geometry, entry, (unsigned)level, &decoded) != KM_OK)
+            return KM_ERR_INVALID;
+        if (decoded.kind == KM_PTE_ABSENT)
+            return KM_OK;
+        if (decoded.kind == KM_PTE_TABLE) {
+            uint64_t base_page = base_page_bytes(geometry);
+
+            if (level == 0 || decoded.pa == 0 ||
+                (decoded.pa & (base_page - 1U)) != 0)
+                return KM_ERR_INVALID;
+            table_pa = decoded.pa;
+            entries = (uint64_t *)km_host_phys_to_virt(table_pa);
+            if (entries == NULL)
+                return KM_ERR_INVALID;
+            continue;
+        }
+        if (decoded.kind == KM_PTE_LEAF) {
+            uint64_t leaf_size;
+
+            if (!geometry->level[level].can_leaf)
+                return KM_ERR_INVALID;
+            leaf_size = (uint64_t)1U << geometry->level[level].index_shift;
+            if (decoded.pa == 0 || (decoded.pa & (leaf_size - 1U)) != 0)
+                return KM_ERR_INVALID;
+            path->leaf = decoded;
+            path->leaf_level = (unsigned)level;
+            path->mapped = true;
+            return KM_OK;
+        }
+        return KM_ERR_INVALID;
+    }
+    return KM_OK;
+}
+
+/* 把 path 指向的大叶一路拆到 level 0；失败时由调用者 rollback_undo。 */
+static km_status_t split_path_to_base(const struct km_pgtable *table,
+                                      const struct km_pgtable_page_ops *pages,
+                                      uint64_t va, struct pg_path *path,
+                                      struct pg_undo *undo, size_t undo_cap,
+                                      size_t *undo_count)
+{
+    const struct km_page_geometry *geometry = table->format->geometry;
+    const struct km_page_backend_ops *ops = table->format->ops;
+
+    while (path->leaf_level > 0) {
+        unsigned level = path->leaf_level;
+        uint64_t *entry_ptr = &path->tables[level][path->indexes[level]];
+        struct pg_child child;
+        struct km_pte_decoded child_leaf;
+        unsigned child_level = level - 1U;
+        unsigned index;
+        km_status_t status;
+
+        if (*undo_count >= undo_cap)
+            return KM_ERR_CAPACITY;
+        status = split_leaf(geometry, ops, pages, level, &path->leaf, &child);
+        if (status != KM_OK)
+            return status;
+        undo[*undo_count].entry = entry_ptr;
+        undo[*undo_count].old_entry = *entry_ptr;
+        undo[*undo_count].child_pa = child.pa;
+        undo[*undo_count].child_bytes = child.bytes;
+        (*undo_count)++;
+        *entry_ptr = child.table_entry;
+
+        path->tables[child_level] = child.ptr;
+        index = level_index(&geometry->level[child_level], va);
+        path->indexes[child_level] = index;
+        child_leaf.kind = KM_PTE_ABSENT;
+        child_leaf.pa = 0;
+        if (ops->decode(geometry, child.ptr[index], child_level, &child_leaf) != KM_OK ||
+            child_leaf.kind != KM_PTE_LEAF)
+            return KM_ERR_INVALID;
+        path->leaf = child_leaf;
+        path->leaf_level = child_level;
+    }
+    return KM_OK;
+}
+
+static bool leaf_fully_in_range(uint64_t base, uint64_t size, uint64_t start,
+                                uint64_t end)
+{
+    if (base >= end)
+        return false;
+    return base >= start && size <= end - base;
+}
+
+static bool range_low_bits(const struct km_page_geometry *geometry, uint64_t va,
+                           uint64_t size, uint64_t *low_start, uint64_t *low_end)
+{
+    uint64_t limit;
+    uint64_t low;
+
+    if (geometry->va_bits == 0 || geometry->va_bits >= 64U)
+        return false;
+    limit = (uint64_t)1U << geometry->va_bits;
+    low = va & (limit - 1U);
+    if (size > limit - low)
+        return false;
+    *low_start = low;
+    *low_end = low + size;
+    return true;
+}
+
+/* 验证 range 内所有相交的叶项都已完整包含在 range 中（大页边界）。 */
+static km_status_t validate_cover(const struct km_page_geometry *geometry,
+                                  const struct km_page_backend_ops *ops,
+                                  uint64_t *table, unsigned level,
+                                  uint64_t block_base, uint64_t start, uint64_t end)
+{
+    uint64_t entry_size = (uint64_t)1U << geometry->level[level].index_shift;
+    uint64_t table_span = entry_size << geometry->level[level].index_bits;
+    uint64_t table_end = block_base + table_span;
+    uint64_t lo, hi;
+    unsigned first, last;
+
+    lo = start > block_base ? start : block_base;
+    hi = end < table_end ? end : table_end;
+    if (lo >= hi)
+        return KM_OK;
+    first = (unsigned)((lo - block_base) >> geometry->level[level].index_shift);
+    last = (unsigned)((hi - 1U - block_base) >> geometry->level[level].index_shift);
+
+    for (unsigned i = first; i <= last; i++) {
+        uint64_t entry = table[i];
+        uint64_t entry_base = block_base + (uint64_t)i * entry_size;
+        struct km_pte_decoded decoded;
+        km_status_t status;
+
+        decoded.kind = KM_PTE_ABSENT;
+        decoded.pa = 0;
+        status = ops->decode(geometry, entry, level, &decoded);
+        if (status != KM_OK)
+            return status;
+        if (decoded.kind == KM_PTE_ABSENT)
+            continue;
+        if (decoded.kind == KM_PTE_TABLE) {
+            uint64_t *child;
+            uint64_t base_page = base_page_bytes(geometry);
+
+            if (level == 0 || decoded.pa == 0 ||
+                (decoded.pa & (base_page - 1U)) != 0)
+                return KM_ERR_INVALID;
+            child = (uint64_t *)km_host_phys_to_virt(decoded.pa);
+            if (child == NULL)
+                return KM_ERR_INVALID;
+            status = validate_cover(geometry, ops, child, level - 1U, entry_base,
+                                    start, end);
+            if (status != KM_OK)
+                return status;
+            continue;
+        }
+        if (decoded.kind == KM_PTE_LEAF) {
+            uint64_t leaf_size = entry_size;
+
+            if (!geometry->level[level].can_leaf ||
+                decoded.pa == 0 || (decoded.pa & (leaf_size - 1U)) != 0)
+                return KM_ERR_INVALID;
+            if (!leaf_fully_in_range(entry_base, leaf_size, start, end))
+                return KM_ERR_INVALID;
+            continue;
+        }
+        return KM_ERR_INVALID;
+    }
+    return KM_OK;
+}
+
+/* 清掉 range 中完整覆盖的叶项；表页暂不释放。 */
+static km_status_t clear_cover(const struct km_page_geometry *geometry,
+                               const struct km_page_backend_ops *ops,
+                               uint64_t *table, unsigned level, uint64_t block_base,
+                               uint64_t start, uint64_t end, bool *cleared)
+{
+    uint64_t entry_size = (uint64_t)1U << geometry->level[level].index_shift;
+    uint64_t table_span = entry_size << geometry->level[level].index_bits;
+    uint64_t table_end = block_base + table_span;
+    uint64_t lo, hi;
+    unsigned first, last;
+
+    lo = start > block_base ? start : block_base;
+    hi = end < table_end ? end : table_end;
+    if (lo >= hi)
+        return KM_OK;
+    first = (unsigned)((lo - block_base) >> geometry->level[level].index_shift);
+    last = (unsigned)((hi - 1U - block_base) >> geometry->level[level].index_shift);
+
+    for (unsigned i = first; i <= last; i++) {
+        uint64_t entry = table[i];
+        uint64_t entry_base = block_base + (uint64_t)i * entry_size;
+        struct km_pte_decoded decoded;
+        km_status_t status;
+
+        decoded.kind = KM_PTE_ABSENT;
+        decoded.pa = 0;
+        status = ops->decode(geometry, entry, level, &decoded);
+        if (status != KM_OK)
+            return status;
+        if (decoded.kind == KM_PTE_ABSENT)
+            continue;
+        if (decoded.kind == KM_PTE_TABLE) {
+            uint64_t *child;
+
+            if (level == 0)
+                return KM_ERR_INVALID;
+            child = (uint64_t *)km_host_phys_to_virt(decoded.pa);
+            if (child == NULL)
+                return KM_ERR_INVALID;
+            status = clear_cover(geometry, ops, child, level - 1U, entry_base,
+                                 start, end, cleared);
+            if (status != KM_OK)
+                return status;
+            continue;
+        }
+        if (decoded.kind == KM_PTE_LEAF) {
+            if (!geometry->level[level].can_leaf ||
+                !leaf_fully_in_range(entry_base, entry_size, start, end))
+                return KM_ERR_INVALID;
+            table[i] = 0;
+            *cleared = true;
+            continue;
+        }
+        return KM_ERR_INVALID;
+    }
+    return KM_OK;
+}
+
+/* 回收 range 路径上变空的中间表；不触碰叶页。 */
+static km_status_t sweep_empty_range(const struct km_page_geometry *geometry,
+                                     const struct km_page_backend_ops *ops,
+                                     const struct km_pgtable_page_ops *pages,
+                                     uint64_t *table, unsigned level,
+                                     uint64_t block_base, uint64_t start,
+                                     uint64_t end)
+{
+    uint64_t entry_size = (uint64_t)1U << geometry->level[level].index_shift;
+    uint64_t table_span = entry_size << geometry->level[level].index_bits;
+    uint64_t table_end = block_base + table_span;
+    uint64_t lo, hi;
+    unsigned first, last;
+
+    lo = start > block_base ? start : block_base;
+    hi = end < table_end ? end : table_end;
+    if (lo >= hi)
+        return KM_OK;
+    first = (unsigned)((lo - block_base) >> geometry->level[level].index_shift);
+    last = (unsigned)((hi - 1U - block_base) >> geometry->level[level].index_shift);
+
+    for (unsigned i = first; i <= last; i++) {
+        uint64_t entry = table[i];
+        uint64_t entry_base = block_base + (uint64_t)i * entry_size;
+        struct km_pte_decoded decoded;
+        km_status_t status;
+
+        decoded.kind = KM_PTE_ABSENT;
+        decoded.pa = 0;
+        status = ops->decode(geometry, entry, level, &decoded);
+        if (status != KM_OK)
+            return status;
+        if (decoded.kind != KM_PTE_TABLE)
+            continue;
+        if (level == 0)
+            return KM_ERR_INVALID;
+        {
+            uint64_t *child = (uint64_t *)km_host_phys_to_virt(decoded.pa);
+
+            if (child == NULL)
+                return KM_ERR_INVALID;
+            status = sweep_empty_range(geometry, ops, pages, child, level - 1U,
+                                       entry_base, start, end);
+            if (status != KM_OK)
+                return status;
+            if (table_is_empty(child, geometry, level - 1U)) {
+                pages->free_table(pages->ctx, decoded.pa,
+                                  table_bytes_for(geometry, level - 1U));
+                table[i] = 0;
+            }
+        }
+    }
+    return KM_OK;
+}
+
+km_status_t km_pgtable_unmap_range(struct km_pgtable *table,
+                                   const struct km_pgtable_page_ops *pages,
+                                   uint64_t va, uint64_t size)
+{
+    const struct km_page_geometry *geometry;
+    const struct km_page_backend_ops *ops;
+    struct pg_undo undo[3U * KM_PGTABLE_MAX_LEVELS];
+    struct pg_split_flush split_flush[2];
+    size_t undo_count = 0;
+    size_t split_flush_count = 0;
+    uint64_t range_end;
+    uint64_t low_start = 0;
+    uint64_t low_end = 0;
+    struct pg_path path;
+    bool cleared = false;
+    km_status_t status;
+
+    if (!modify_args_valid(table, pages))
+        return KM_ERR_INVALID;
+    geometry = table->format->geometry;
+    ops = table->format->ops;
+    if (ops->encode == NULL)
+        return KM_ERR_INVALID;
+    if (size == 0)
+        return KM_ERR_INVALID;
+    if ((size & (base_page_bytes(geometry) - 1U)) != 0 ||
+        (va & (base_page_bytes(geometry) - 1U)) != 0)
+        return KM_ERR_ALIGN;
+    if (size > ~(uint64_t)0 - va)
+        return KM_ERR_INVALID;
+    status = validate_base_range(geometry, ops, va, size);
+    if (status != KM_OK)
+        return status;
+    range_end = va + size;
+    if (!range_low_bits(geometry, va, size, &low_start, &low_end))
+        return KM_ERR_INVALID;
+
+    /* 只拆两个边界所在的（部分覆盖的）大页；中间完全覆盖的大页不动。 */
+    status = find_leaf_path(table, geometry, ops, va, &path);
+    if (status != KM_OK)
+        return status;
+    if (path.mapped) {
+        uint64_t leaf_size = (uint64_t)1U << geometry->level[path.leaf_level].index_shift;
+        uint64_t leaf_base = va & ~(leaf_size - 1U);
+
+        if (!leaf_fully_in_range(leaf_base, leaf_size, va, range_end)) {
+            if (split_flush_count >= sizeof(split_flush) / sizeof(split_flush[0])) {
+                status = KM_ERR_CAPACITY;
+                goto rollback;
+            }
+            split_flush[split_flush_count].va = leaf_base;
+            split_flush[split_flush_count].size = leaf_size;
+            split_flush_count++;
+            status = split_path_to_base(table, pages, va, &path, undo,
+                                        sizeof(undo) / sizeof(undo[0]), &undo_count);
+            if (status != KM_OK)
+                goto rollback;
+        }
+    }
+
+    status = find_leaf_path(table, geometry, ops, range_end - 1U, &path);
+    if (status != KM_OK)
+        goto rollback;
+    if (path.mapped) {
+        uint64_t leaf_size = (uint64_t)1U << geometry->level[path.leaf_level].index_shift;
+        uint64_t leaf_base = (range_end - 1U) & ~(leaf_size - 1U);
+
+        if (!leaf_fully_in_range(leaf_base, leaf_size, va, range_end)) {
+            if (split_flush_count >= sizeof(split_flush) / sizeof(split_flush[0])) {
+                status = KM_ERR_CAPACITY;
+                goto rollback;
+            }
+            split_flush[split_flush_count].va = leaf_base;
+            split_flush[split_flush_count].size = leaf_size;
+            split_flush_count++;
+            status = split_path_to_base(table, pages, range_end - 1U, &path, undo,
+                                        sizeof(undo) / sizeof(undo[0]), &undo_count);
+            if (status != KM_OK)
+                goto rollback;
+        }
+    }
+
+    status = validate_cover(geometry, ops,
+                            (uint64_t *)km_host_phys_to_virt(table->root_pa),
+                            geometry->levels - 1U, 0, low_start, low_end);
+    if (status != KM_OK)
+        goto rollback;
+
+    status = clear_cover(geometry, ops,
+                         (uint64_t *)km_host_phys_to_virt(table->root_pa),
+                         geometry->levels - 1U, 0, low_start, low_end, &cleared);
+    if (status != KM_OK) {
+        /* 校验已通过；这里只能是调用者并发修改页表或核心 bug。 */
+        return status;
+    }
+
+    if (!cleared)
+        return KM_OK;
+
+    if (pages->flush_tlb != NULL) {
+        pages->flush_tlb(pages->ctx, va, size);
+        for (size_t i = 0; i < split_flush_count; i++)
+            pages->flush_tlb(pages->ctx, split_flush[i].va, split_flush[i].size);
+    }
+
+    status = sweep_empty_range(geometry, ops, pages,
+                               (uint64_t *)km_host_phys_to_virt(table->root_pa),
+                               geometry->levels - 1U, 0, low_start, low_end);
+    return status;
+
+rollback:
+    rollback_undo(pages, undo, undo_count);
+    return status;
 }

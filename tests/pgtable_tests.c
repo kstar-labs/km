@@ -519,10 +519,11 @@ static bool test_invalid(void)
 
 /* ── 页表页分配/map/unmap/大页拆分测试 ───────────────────────── */
 
-#define TEST_TABLE_POOL 16U
+#define TEST_TABLE_POOL 24U
 
-static uint64_t test_tables[TEST_TABLE_POOL][512] KM_ALIGNED(4096);
+static uint64_t test_tables[TEST_TABLE_POOL][512] KM_ALIGNED(16384);
 static uint8_t test_tables_used[TEST_TABLE_POOL];
+static uint8_t test_tables_pages[TEST_TABLE_POOL];
 
 struct test_pool {
     size_t live;
@@ -537,25 +538,44 @@ struct test_pool {
 static void pool_reset(struct test_pool *pool)
 {
     memset(test_tables_used, 0, sizeof(test_tables_used));
+    memset(test_tables_pages, 0, sizeof(test_tables_pages));
     memset(pool, 0, sizeof(*pool));
 }
 
 static km_status_t pool_alloc(void *ctx, size_t bytes, size_t align, uint64_t *out_pa)
 {
     struct test_pool *pool = (struct test_pool *)ctx;
+    size_t pages;
 
     pool->alloc_calls++;
     if (pool->fail_at != 0 && pool->alloc_calls == pool->fail_at)
         return KM_ERR_NOMEM;
-    if (bytes != KM_PAGE_SIZE || align != KM_PAGE_SIZE)
+    if (bytes == 0 || (bytes % KM_PAGE_SIZE) != 0 ||
+        align == 0 || (align & (align - 1U)) != 0)
         return KM_ERR_INVALID;
-    for (size_t i = 0; i < TEST_TABLE_POOL; i++) {
-        if (!test_tables_used[i]) {
-            test_tables_used[i] = 1;
-            pool->live++;
-            *out_pa = km_host_virt_to_phys(test_tables[i]);
-            return KM_OK;
+    pages = bytes / KM_PAGE_SIZE;
+    if (pages > TEST_TABLE_POOL)
+        return KM_ERR_INVALID;
+
+    for (size_t i = 0; i + pages <= TEST_TABLE_POOL; i++) {
+        bool free_run = true;
+
+        if ((km_host_virt_to_phys(test_tables[i]) & (align - 1U)) != 0)
+            continue;
+        for (size_t j = 0; j < pages; j++) {
+            if (test_tables_used[i + j]) {
+                free_run = false;
+                break;
+            }
         }
+        if (!free_run)
+            continue;
+        for (size_t j = 0; j < pages; j++)
+            test_tables_used[i + j] = 1;
+        test_tables_pages[i] = (uint8_t)pages;
+        pool->live++;
+        *out_pa = km_host_virt_to_phys(test_tables[i]);
+        return KM_OK;
     }
     return KM_ERR_NOMEM;
 }
@@ -564,14 +584,26 @@ static void pool_free(void *ctx, uint64_t pa, size_t bytes)
 {
     struct test_pool *pool = (struct test_pool *)ctx;
 
-    (void)bytes;
+    if (bytes == 0 || (bytes % KM_PAGE_SIZE) != 0) {
+        pool->bad_frees++;
+        return;
+    }
     for (size_t i = 0; i < TEST_TABLE_POOL; i++) {
-        if (test_tables_used[i] &&
-            km_host_virt_to_phys(test_tables[i]) == pa) {
-            test_tables_used[i] = 0;
-            pool->live--;
+        size_t pages = test_tables_pages[i];
+
+        if (!test_tables_used[i] || pages == 0)
+            continue;
+        if (km_host_virt_to_phys(test_tables[i]) != pa)
+            continue;
+        if (pages != bytes / KM_PAGE_SIZE) {
+            pool->bad_frees++;
             return;
         }
+        for (size_t j = 0; j < pages; j++)
+            test_tables_used[i + j] = 0;
+        test_tables_pages[i] = 0;
+        pool->live--;
+        return;
     }
     pool->bad_frees++;
 }
@@ -745,6 +777,37 @@ static bool build_2m_leaf(const struct km_page_format *format, uint64_t *root,
     return true;
 }
 
+/* 在 level 2 建一个 1 GiB 大页，VA 0x00000000..0x3fffffff。 */
+static bool build_1g_leaf(const struct km_page_format *format, uint64_t *root,
+                          const struct km_pgtable_page_ops *ops)
+{
+    const struct km_page_geometry *geometry = format->geometry;
+    const struct km_page_backend_ops *backend = format->ops;
+    const struct km_pte_attrs huge_attrs =
+        attrs_make(true, true, false, false, false, true, true);
+    uint64_t *table = root;
+    uint64_t entry;
+    unsigned level;
+
+    if (!geometry->level[2].can_leaf)
+        return false;
+    for (level = geometry->levels - 1U; level > 2U; level--) {
+        uint64_t *child = pool_new_table(NULL, ops);
+        if (child == NULL)
+            return false;
+        if (backend->encode(geometry, level, KM_PTE_TABLE,
+                            km_host_virt_to_phys(child), NULL, &entry) != KM_OK)
+            return false;
+        table[0] = entry;
+        table = child;
+    }
+    if (backend->encode(geometry, 2, KM_PTE_LEAF, 0x40000000ULL, &huge_attrs,
+                        &entry) != KM_OK)
+        return false;
+    table[0] = entry;
+    return true;
+}
+
 static bool test_huge_split(void)
 {
     static uint64_t root[2048] KM_ALIGNED(16384);
@@ -853,6 +916,420 @@ static bool test_huge_split(void)
     return true;
 }
 
+
+static bool test_root_lifecycle(void)
+{
+    static uint64_t root[2048] KM_ALIGNED(16384);
+
+    for (size_t f = 0; f < sizeof(all_formats) / sizeof(all_formats[0]); f++) {
+        const struct km_page_format *format = all_formats[f];
+        const uint64_t va = 0x1000;
+        const uint64_t pa = 0x12345000;
+        struct test_pool pool;
+        struct km_pgtable_page_ops ops;
+        struct km_pgtable table;
+        struct km_pgtable_walk_result result;
+        km_status_t status;
+
+        pool_reset(&pool);
+        ops.ctx = &pool;
+        ops.alloc_table = pool_alloc;
+        ops.free_table = pool_free;
+        ops.flush_tlb = pool_flush;
+
+        status = km_pgtable_alloc_root(&table, format, &ops);
+        TEST_CHECK(status == KM_OK, "root: alloc_root failed");
+        TEST_CHECK(table.root_owned && table.root_pa != 0,
+                   "root: ownership/root PA is wrong");
+        TEST_CHECK((table.root_pa & (format->geometry->root_align - 1U)) == 0,
+                   "root: allocated root is misaligned");
+        TEST_CHECK(pool.live == 1, "root: alloc_root did not allocate one root");
+        status = km_pgtable_map_page(&table, &ops, va, pa, &map_attrs);
+        TEST_CHECK(status == KM_OK, "root: map under allocated root failed");
+        TEST_CHECK(pool.live == 1U + format->geometry->levels - 1U,
+                   "root: table allocation count is wrong");
+        status = km_pgtable_destroy(&table, &ops);
+        TEST_CHECK(status == KM_OK, "root: destroy failed");
+        TEST_CHECK(pool.live == 0, "root: destroy leaked a table or root");
+        TEST_CHECK(table.root_pa == 0 && !table.root_owned,
+                   "root: owned root was not released");
+
+        memset(root, 0, sizeof(root));
+        pool_reset(&pool);
+        ops.ctx = &pool;
+        ops.alloc_table = pool_alloc;
+        ops.free_table = pool_free;
+        ops.flush_tlb = pool_flush;
+        status = km_pgtable_init(&table, format, km_host_virt_to_phys(root));
+        TEST_CHECK(status == KM_OK, "root: caller-owned init failed");
+        status = km_pgtable_map_page(&table, &ops, va, pa, &map_attrs);
+        TEST_CHECK(status == KM_OK, "root: map under caller root failed");
+        status = km_pgtable_destroy(&table, &ops);
+        TEST_CHECK(status == KM_OK, "root: caller-owned destroy failed");
+        TEST_CHECK(pool.live == 0, "root: caller-owned destroy leaked tables");
+        TEST_CHECK(table.root_pa != 0 && !table.root_owned,
+                   "root: caller-owned root was removed");
+        status = km_pgtable_walk(&table, va, &result);
+        TEST_CHECK(status == KM_OK && !result.mapped,
+                   "root: caller-owned root was not cleared");
+
+        pool_reset(&pool);
+        pool.fail_at = 1;
+        ops.ctx = &pool;
+        ops.alloc_table = pool_alloc;
+        ops.free_table = pool_free;
+        ops.flush_tlb = pool_flush;
+        status = km_pgtable_alloc_root(&table, format, &ops);
+        TEST_CHECK(status == KM_ERR_NOMEM, "root: allocation failure was not reported");
+        TEST_CHECK(pool.live == 0, "root: failed root allocation leaked a page");
+        TEST_CHECK(pool.bad_frees == 0, "root: freed unknown table page");
+    }
+    return true;
+}
+
+static bool test_map_range(void)
+{
+    static uint64_t root[2048] KM_ALIGNED(16384);
+    const uint64_t va = 0x1000;
+    const uint64_t pa = 0x12345000;
+    const uint64_t range_size = 4U * KM_PAGE_SIZE;
+
+    for (size_t f = 0; f < sizeof(all_formats) / sizeof(all_formats[0]); f++) {
+        const struct km_page_format *format = all_formats[f];
+        struct test_pool pool;
+        struct km_pgtable_page_ops ops;
+        struct km_pgtable table;
+        struct km_pgtable_walk_result result;
+        size_t live_before;
+        size_t flush_before;
+        km_status_t status;
+
+        memset(root, 0, sizeof(root));
+        pool_reset(&pool);
+        ops.ctx = &pool;
+        ops.alloc_table = pool_alloc;
+        ops.free_table = pool_free;
+        ops.flush_tlb = pool_flush;
+        status = km_pgtable_init(&table, format, km_host_virt_to_phys(root));
+        TEST_CHECK(status == KM_OK, "range-map: init failed");
+
+        status = km_pgtable_map_range(&table, &ops, va, pa, range_size, &map_attrs);
+        TEST_CHECK(status == KM_OK, "range-map: map_range failed");
+        TEST_CHECK(pool.live == format->geometry->levels - 1U,
+                   "range-map: table count is wrong");
+        for (uint64_t off = 0; off < range_size; off += KM_PAGE_SIZE) {
+            status = km_pgtable_walk(&table, va + off, &result);
+            TEST_CHECK(status == KM_OK && result.mapped &&
+                           result.pa == pa + off && result.level == 0,
+                       "range-map: mapped page is wrong");
+        }
+
+        live_before = pool.live;
+        flush_before = pool.flush_calls;
+        status = km_pgtable_map_range(&table, &ops, va, pa, range_size, &map_attrs);
+        TEST_CHECK(status == KM_ERR_BUSY, "range-map: existing range was not BUSY");
+        TEST_CHECK(pool.live == live_before && pool.flush_calls == flush_before,
+                   "range-map: conflict changed state");
+
+        status = km_pgtable_unmap_range(&table, &ops, va, range_size);
+        TEST_CHECK(status == KM_OK, "range-map: unmap_range failed");
+        TEST_CHECK(pool.live == 0, "range-map: tables were not reclaimed");
+        for (uint64_t off = 0; off < range_size; off += KM_PAGE_SIZE) {
+            status = km_pgtable_walk(&table, va + off, &result);
+            TEST_CHECK(status == KM_OK && !result.mapped,
+                       "range-map: page still mapped after unmap_range");
+        }
+        status = km_pgtable_unmap_range(&table, &ops, va, range_size);
+        TEST_CHECK(status == KM_OK, "range-map: absent range unmap failed");
+
+        memset(root, 0, sizeof(root));
+        pool_reset(&pool);
+        ops.ctx = &pool;
+        ops.alloc_table = pool_alloc;
+        ops.free_table = pool_free;
+        ops.flush_tlb = pool_flush;
+        status = km_pgtable_init(&table, format, km_host_virt_to_phys(root));
+        TEST_CHECK(status == KM_OK, "range-map: rollback init failed");
+        pool.fail_at = format->geometry->levels;
+        status = km_pgtable_map_range(&table, &ops, 0x1ff000, 0x40000000, 0x2000,
+                                      &map_attrs);
+        TEST_CHECK(status == KM_ERR_NOMEM, "range-map: injected failure was not reported");
+        TEST_CHECK(pool.live == 0, "range-map: rollback leaked a table");
+        status = km_pgtable_walk(&table, 0x1ff000, &result);
+        TEST_CHECK(status == KM_OK && !result.mapped,
+                   "range-map: rollback left first page mapped");
+        status = km_pgtable_walk(&table, 0x200000, &result);
+        TEST_CHECK(status == KM_OK && !result.mapped,
+                   "range-map: rollback left second page mapped");
+
+        pool.fail_at = 0;
+        status = km_pgtable_map_range(&table, &ops, 0x1ff000, 0x40000000, 0x2000,
+                                      &map_attrs);
+        TEST_CHECK(status == KM_OK, "range-map: retry after rollback failed");
+        status = km_pgtable_unmap_range(&table, &ops, 0x1ff000, 0x2000);
+        TEST_CHECK(status == KM_OK && pool.live == 0,
+                   "range-map: retry cleanup failed");
+    }
+    return true;
+}
+
+static bool test_unmap_range(void)
+{
+    static uint64_t root[2048] KM_ALIGNED(16384);
+
+    for (size_t f = 0; f < sizeof(all_formats) / sizeof(all_formats[0]); f++) {
+        const struct km_page_format *format = all_formats[f];
+        struct test_pool pool;
+        struct km_pgtable_page_ops ops;
+        struct km_pgtable table;
+        struct km_pgtable_walk_result result;
+        size_t prebuild_live;
+        km_status_t status;
+
+        if (!format->geometry->level[1].can_leaf)
+            continue;
+
+        memset(root, 0, sizeof(root));
+        pool_reset(&pool);
+        ops.ctx = &pool;
+        ops.alloc_table = pool_alloc;
+        ops.free_table = pool_free;
+        ops.flush_tlb = pool_flush;
+        status = km_pgtable_init(&table, format, km_host_virt_to_phys(root));
+        TEST_CHECK(status == KM_OK, "range-unmap: init failed");
+        TEST_CHECK(build_2m_leaf(format, root, &ops), "range-unmap: build failed");
+        prebuild_live = pool.live;
+
+        status = km_pgtable_map_range(&table, &ops, 0x1000, 0x12345000,
+                                      KM_PAGE_SIZE, &map_attrs);
+        TEST_CHECK(status == KM_ERR_BUSY, "range-unmap: range-map over huge was not BUSY");
+        TEST_CHECK(pool.live == prebuild_live && pool.flush_calls == 0,
+                   "range-unmap: busy range-map changed state");
+
+        status = km_pgtable_unmap_range(&table, &ops, 0x1000, 0x2000);
+        TEST_CHECK(status == KM_OK, "range-unmap: partial unmap failed");
+        TEST_CHECK(pool.live == prebuild_live + 1U,
+                   "range-unmap: partial split table count is wrong");
+        TEST_CHECK(pool.flush_calls == 2 && pool.flush_size == 0x200000,
+                   "range-unmap: split TLB flush is wrong");
+        status = km_pgtable_walk(&table, 0x1000, &result);
+        TEST_CHECK(status == KM_OK && !result.mapped,
+                   "range-unmap: target was not unmapped");
+        status = km_pgtable_walk(&table, 0x2000, &result);
+        TEST_CHECK(status == KM_OK && !result.mapped,
+                   "range-unmap: second target was not unmapped");
+        status = km_pgtable_walk(&table, 0x3000, &result);
+        TEST_CHECK(status == KM_OK && result.mapped && result.level == 0 &&
+                       result.pa == 0x00203000,
+                   "range-unmap: neighbor mapping was not preserved");
+
+        memset(root, 0, sizeof(root));
+        pool_reset(&pool);
+        ops.ctx = &pool;
+        ops.alloc_table = pool_alloc;
+        ops.free_table = pool_free;
+        ops.flush_tlb = pool_flush;
+        status = km_pgtable_init(&table, format, km_host_virt_to_phys(root));
+        TEST_CHECK(status == KM_OK, "range-unmap: full init failed");
+        TEST_CHECK(build_2m_leaf(format, root, &ops), "range-unmap: full build failed");
+        status = km_pgtable_unmap_range(&table, &ops, 0, 0x200000);
+        TEST_CHECK(status == KM_OK, "range-unmap: full huge unmap failed");
+        TEST_CHECK(pool.live == 0, "range-unmap: full huge unmap leaked tables");
+        status = km_pgtable_walk(&table, 0, &result);
+        TEST_CHECK(status == KM_OK && !result.mapped,
+                   "range-unmap: full huge leaf still mapped");
+
+        memset(root, 0, sizeof(root));
+        pool_reset(&pool);
+        ops.ctx = &pool;
+        ops.alloc_table = pool_alloc;
+        ops.free_table = pool_free;
+        ops.flush_tlb = pool_flush;
+        status = km_pgtable_init(&table, format, km_host_virt_to_phys(root));
+        TEST_CHECK(status == KM_OK, "range-unmap: failure init failed");
+        TEST_CHECK(build_2m_leaf(format, root, &ops), "range-unmap: failure build failed");
+        prebuild_live = pool.live;
+        pool.fail_at = pool.alloc_calls + 1U;
+        status = km_pgtable_unmap_range(&table, &ops, 0x1000, KM_PAGE_SIZE);
+        TEST_CHECK(status == KM_ERR_NOMEM, "range-unmap: split failure was not reported");
+        TEST_CHECK(pool.live == prebuild_live && pool.flush_calls == 0,
+                   "range-unmap: failed split changed state");
+        status = km_pgtable_walk(&table, 0x1000, &result);
+        TEST_CHECK(status == KM_OK && result.mapped && result.level == 1 &&
+                       result.pa == 0x00201000,
+                   "range-unmap: failed split lost the original mapping");
+    }
+
+    for (size_t f = 0; f < sizeof(all_formats) / sizeof(all_formats[0]); f++) {
+        const struct km_page_format *format = all_formats[f];
+        struct test_pool pool;
+        struct km_pgtable_page_ops ops;
+        struct km_pgtable table;
+        struct km_pgtable_walk_result result;
+        size_t prebuild_live;
+        km_status_t status;
+
+        if (!format->geometry->level[2].can_leaf)
+            continue;
+
+        memset(root, 0, sizeof(root));
+        pool_reset(&pool);
+        ops.ctx = &pool;
+        ops.alloc_table = pool_alloc;
+        ops.free_table = pool_free;
+        ops.flush_tlb = pool_flush;
+        status = km_pgtable_init(&table, format, km_host_virt_to_phys(root));
+        TEST_CHECK(status == KM_OK, "range-unmap: 1G init failed");
+        TEST_CHECK(build_1g_leaf(format, root, &ops), "range-unmap: 1G build failed");
+        prebuild_live = pool.live;
+        pool.fail_at = pool.alloc_calls + 2U;
+        status = km_pgtable_unmap_range(&table, &ops, 0x1000, KM_PAGE_SIZE);
+        TEST_CHECK(status == KM_ERR_NOMEM, "range-unmap: 1G second split failure");
+        TEST_CHECK(pool.live == prebuild_live && pool.flush_calls == 0,
+                   "range-unmap: 1G rollback leaked/changed state");
+        status = km_pgtable_walk(&table, 0x1000, &result);
+        TEST_CHECK(status == KM_OK && result.mapped && result.level == 2 &&
+                       result.pa == 0x40001000,
+                   "range-unmap: 1G rollback lost original leaf");
+
+        memset(root, 0, sizeof(root));
+        pool_reset(&pool);
+        ops.ctx = &pool;
+        ops.alloc_table = pool_alloc;
+        ops.free_table = pool_free;
+        ops.flush_tlb = pool_flush;
+        status = km_pgtable_init(&table, format, km_host_virt_to_phys(root));
+        TEST_CHECK(status == KM_OK, "range-unmap: 1G success init failed");
+        TEST_CHECK(build_1g_leaf(format, root, &ops), "range-unmap: 1G success build failed");
+        prebuild_live = pool.live;
+        status = km_pgtable_unmap_range(&table, &ops, 0x1000, KM_PAGE_SIZE);
+        TEST_CHECK(status == KM_OK, "range-unmap: 1G partial unmap failed");
+        TEST_CHECK(pool.live == prebuild_live + 2U,
+                   "range-unmap: 1G split table count is wrong");
+        TEST_CHECK(pool.flush_calls == 2 && pool.flush_size == 0x40000000,
+                   "range-unmap: 1G split flush range is wrong");
+        status = km_pgtable_walk(&table, 0x1000, &result);
+        TEST_CHECK(status == KM_OK && !result.mapped,
+                   "range-unmap: 1G target not cleared");
+        status = km_pgtable_walk(&table, 0x2000, &result);
+        TEST_CHECK(status == KM_OK && result.mapped && result.level == 0 &&
+                       result.pa == 0x40002000,
+                   "range-unmap: 1G neighbor not preserved");
+
+        memset(root, 0, sizeof(root));
+        pool_reset(&pool);
+        ops.ctx = &pool;
+        ops.alloc_table = pool_alloc;
+        ops.free_table = pool_free;
+        ops.flush_tlb = pool_flush;
+        status = km_pgtable_init(&table, format, km_host_virt_to_phys(root));
+        TEST_CHECK(status == KM_OK, "range-unmap: 1G full init failed");
+        TEST_CHECK(build_1g_leaf(format, root, &ops), "range-unmap: 1G full build failed");
+        status = km_pgtable_unmap_range(&table, &ops, 0, 0x40000000);
+        TEST_CHECK(status == KM_OK && pool.live == 0,
+                   "range-unmap: 1G full unmap failed/leaked");
+
+        /* 跨 2M 边界：两侧都需拆分；第三次分配失败要回滚两次拆分。 */
+        memset(root, 0, sizeof(root));
+        pool_reset(&pool);
+        ops.ctx = &pool;
+        ops.alloc_table = pool_alloc;
+        ops.free_table = pool_free;
+        ops.flush_tlb = pool_flush;
+        status = km_pgtable_init(&table, format, km_host_virt_to_phys(root));
+        TEST_CHECK(status == KM_OK, "range-unmap: straddle init failed");
+        TEST_CHECK(build_1g_leaf(format, root, &ops), "range-unmap: straddle build failed");
+        prebuild_live = pool.live;
+        pool.fail_at = pool.alloc_calls + 3U;
+        status = km_pgtable_unmap_range(&table, &ops, 0x1ff000, 0x2000);
+        TEST_CHECK(status == KM_ERR_NOMEM, "range-unmap: third split failure");
+        TEST_CHECK(pool.live == prebuild_live && pool.flush_calls == 0,
+                   "range-unmap: two-split rollback leaked/changed state");
+        status = km_pgtable_walk(&table, 0x1ff000, &result);
+        TEST_CHECK(status == KM_OK && result.mapped && result.level == 2 &&
+                       result.pa == 0x401ff000,
+                   "range-unmap: third split rollback lost 1G leaf");
+
+        memset(root, 0, sizeof(root));
+        pool_reset(&pool);
+        ops.ctx = &pool;
+        ops.alloc_table = pool_alloc;
+        ops.free_table = pool_free;
+        ops.flush_tlb = pool_flush;
+        status = km_pgtable_init(&table, format, km_host_virt_to_phys(root));
+        TEST_CHECK(status == KM_OK, "range-unmap: straddle success init failed");
+        TEST_CHECK(build_1g_leaf(format, root, &ops), "range-unmap: straddle success build failed");
+        prebuild_live = pool.live;
+        status = km_pgtable_unmap_range(&table, &ops, 0x1ff000, 0x2000);
+        TEST_CHECK(status == KM_OK, "range-unmap: straddle unmap failed");
+        TEST_CHECK(pool.live == prebuild_live + 3U,
+                   "range-unmap: straddle split table count is wrong");
+        TEST_CHECK(pool.flush_calls == 3 && pool.flush_size == 0x200000,
+                   "range-unmap: straddle flush list is wrong");
+        status = km_pgtable_walk(&table, 0x1ff000, &result);
+        TEST_CHECK(status == KM_OK && !result.mapped,
+                   "range-unmap: straddle first page not cleared");
+        status = km_pgtable_walk(&table, 0x200000, &result);
+        TEST_CHECK(status == KM_OK && !result.mapped,
+                   "range-unmap: straddle second page not cleared");
+        status = km_pgtable_walk(&table, 0x1fe000, &result);
+        TEST_CHECK(status == KM_OK && result.mapped && result.level == 0 &&
+                       result.pa == 0x401fe000,
+                   "range-unmap: straddle low neighbor lost");
+        status = km_pgtable_walk(&table, 0x201000, &result);
+        TEST_CHECK(status == KM_OK && result.mapped && result.level == 0 &&
+                       result.pa == 0x40201000,
+                   "range-unmap: straddle high neighbor lost");
+    }
+    return true;
+}
+
+
+static bool test_high_range(void)
+{
+    static uint64_t root[2048] KM_ALIGNED(16384);
+    static const struct {
+        const struct km_page_format *format;
+        uint64_t va;
+    } cases[] = {
+        { &km_page_format_x86_64_4level, 0xffff800000001000ULL },
+        { &km_page_format_aarch64_4k, 0xffff800000001000ULL },
+        { &km_page_format_riscv64_sv39, 0xffffffc000001000ULL },
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        const struct km_page_format *format = cases[i].format;
+        const uint64_t va = cases[i].va;
+        const uint64_t pa = 0x12345000;
+        struct test_pool pool;
+        struct km_pgtable_page_ops ops;
+        struct km_pgtable table;
+        struct km_pgtable_walk_result result;
+        km_status_t status;
+
+        memset(root, 0, sizeof(root));
+        pool_reset(&pool);
+        ops.ctx = &pool;
+        ops.alloc_table = pool_alloc;
+        ops.free_table = pool_free;
+        ops.flush_tlb = pool_flush;
+        status = km_pgtable_init(&table, format, km_host_virt_to_phys(root));
+        TEST_CHECK(status == KM_OK, "high-range: init failed");
+        status = km_pgtable_map_range(&table, &ops, va, pa, KM_PAGE_SIZE, &map_attrs);
+        TEST_CHECK(status == KM_OK, "high-range: map_range failed");
+        status = km_pgtable_walk(&table, va, &result);
+        TEST_CHECK(status == KM_OK && result.mapped && result.pa == pa,
+                   "high-range: walk failed");
+        status = km_pgtable_unmap_range(&table, &ops, va, KM_PAGE_SIZE);
+        TEST_CHECK(status == KM_OK && pool.live == 0,
+                   "high-range: unmap_range failed/leaked");
+        status = km_pgtable_walk(&table, va, &result);
+        TEST_CHECK(status == KM_OK && !result.mapped,
+                   "high-range: high page still mapped");
+    }
+    return true;
+}
+
 void pgtable_tests_run(void)
 {
     test_run("pgtable.formats", test_formats);
@@ -866,4 +1343,8 @@ void pgtable_tests_run(void)
     test_run("pgtable.map-unmap", test_map_unmap);
     test_run("pgtable.map-rollback", test_map_rollback);
     test_run("pgtable.huge-split", test_huge_split);
+    test_run("pgtable.root-lifecycle", test_root_lifecycle);
+    test_run("pgtable.map-range", test_map_range);
+    test_run("pgtable.unmap-range", test_unmap_range);
+    test_run("pgtable.high-range", test_high_range);
 }

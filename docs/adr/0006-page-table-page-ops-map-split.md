@@ -49,8 +49,9 @@
 
 ## 待定
 
-- 范围 map/unmap 的原子性、失败日志和最大回滚量；
-- 根表创建/销毁与整棵页表树销毁；
+- 范围 map/unmap 的原子性、失败日志和最大回滚量——见
+  [ADR 0007](0007-range-map-unmap-root-lifecycle.md)；
+- 根表创建/销毁与整棵页表树销毁——见 ADR 0007；
 - page table/leaf 所有权、引用计数和 nofree/keep 标志；
 - TLB shootdown 与 SMP 锁（阶段 5/6c）；
 - 是否在同一 geometry 中增加 AArch64 stage-2 block 能力。

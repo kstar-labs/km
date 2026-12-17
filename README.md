@@ -53,9 +53,17 @@ stage-2/EPT/NPT/G-stage 提供内存侧支持。**模块只做内存抽象，不
   [docs/stage6b-contract.md](docs/stage6b-contract.md)、
   [docs/stage-logs/stage6b-map-unmap.md](docs/stage-logs/stage6b-map-unmap.md)
   和 [ADR 0006](docs/adr/0006-page-table-page-ops-map-split.md)。
-- 下一步：范围级 map/unmap、根表分配/销毁、vmalloc、真实页表激活和 TLB
-  shootdown；阶段 5 的并发与 per-CPU 仍待实现（本轮按用户要求先做虚拟内存
-  页表基础）。
+- **阶段 6c（范围 map/unmap + 根表生命周期）已完成**：新增范围 map/unmap
+  （范围 map 目标必须全未映射，失败回滚；范围 unmap 边界大页拆分、原子
+  回滚、空表回收）、`km_pgtable_alloc_root`/`km_pgtable_destroy`、根表所有权
+  和整树销毁。15 项 `pgtable.*` 测试通过，含 1G 二级拆分/失败回滚和高
+  canonical 范围。契约/实现/限制见
+  [docs/stage6c-contract.md](docs/stage6c-contract.md)、
+  [docs/stage-logs/stage6c-range-root.md](docs/stage-logs/stage6c-range-root.md)
+  和 [ADR 0007](docs/adr/0007-range-map-unmap-root-lifecycle.md)。
+- 下一步：阶段 5 并发/per-CPU 与 TLB 批次（真实激活前提）；可并行的
+  format pack（x86 LA57、RISC-V Sv48/Sv57）；之后是真实激活、TLB
+  shootdown、vmalloc/VA 和高层缺页/COW。
 - 架构无关约束已记录在 [ADR 0002](docs/adr/0002-arch-independent-memory-virtualization.md)；
   页大小和 buddy max order 可配置（`KM_CONFIG_PAGE_SHIFT`、
   `KM_CONFIG_BUDDY_MAX_ORDER`），并加入核心 include 边界检查。
@@ -79,7 +87,7 @@ make test-all         # 先检查核心边界，再运行底座、PMM、buddy、
 make test-pmm         # 阶段 2：15 项内存地图 + bitmap PMM 测试
 make test-buddy       # 阶段 3：13 项 order buddy 测试
 make test-slab        # 阶段 4：12 项 slab/kmalloc 测试
-make test-pgtable     # 阶段 6a/6b：11 项页表 walk/map/unmap 测试
+make test-pgtable     # 阶段 6a/6b/6c：15 项页表 walk/map/unmap/范围/根表测试
 make check-core-independence  # 只做核心 include 边界检查
 make clean
 ```
@@ -108,7 +116,7 @@ mem-lab: PASS
 ```
 
 阶段 2/3/4 分别由 `make test-pmm`（15 项）、`make test-buddy`（13 项）和
-`make test-slab`（12 项）验证，阶段 6a/6b 由 `make test-pgtable`（11 项）
+`make test-slab`（12 项）验证，阶段 6a/6b/6c 由 `make test-pgtable`（15 项）
 验证，均全部 `[PASS]`；`make test-all` 会先做核心边界检查，再串行跑全部目标。
 
 ## 目录
@@ -127,6 +135,7 @@ docs/
   adr/0004-slab-page-provider-choice.md
   adr/0005-page-table-geometry-backends.md
   adr/0006-page-table-page-ops-map-split.md
+  adr/0007-range-map-unmap-root-lifecycle.md
   stage-logs/             阶段记录
 include/km/               模块公共头（types/config/page/status/memmap/pmm/buddy/page_provider/slab/pgtable/version/host）
 include/km/backends/      可选的架构页表格式声明（x86_64/aarch64/riscv64）
@@ -190,6 +199,12 @@ tests/                    测试入口、测试协议与 QEMU harness
     map/unmap 语义、回滚/拆分、六种格式和限制。
 21. [`docs/stage-logs/stage6b-map-unmap.md`](docs/stage-logs/stage6b-map-unmap.md)：
     阶段 6b 的实现、测试、限制和下一步。
+22. [`docs/adr/0007-range-map-unmap-root-lifecycle.md`](docs/adr/0007-range-map-unmap-root-lifecycle.md)：
+    范围事务、unmap 边界拆分和根表生命周期的决策。
+23. [`docs/stage6c-contract.md`](docs/stage6c-contract.md)：阶段 6c 的范围
+    API、根表/整树生命周期、原子性边界和测试矩阵。
+24. [`docs/stage-logs/stage6c-range-root.md`](docs/stage-logs/stage6c-range-root.md)：
+    阶段 6c 的实现、测试、限制和下一步。
 
 ## 参考
 

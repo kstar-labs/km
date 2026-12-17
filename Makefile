@@ -9,7 +9,7 @@
 #   make test-pmm       阶段 2：memmap + bitmap PMM 自测
 #   make test-buddy     阶段 3：order buddy 自测
 #   make test-slab      阶段 4：slab/kmalloc 自测
-#   make test-pgtable   阶段 6a/6b：page walk、map/unmap、大页拆分自测
+#   make test-pgtable   阶段 6a/6b/6c：walk、map/unmap、范围、生命周期自测
 #   make test-all       核心边界检查 + 全部测试目标
 #   make clean
 
@@ -278,6 +278,10 @@ test-pgtable: check-core-independence $(KERNEL_BIN)
 		--expect "[PASS] pgtable.map-unmap" \
 		--expect "[PASS] pgtable.map-rollback" \
 		--expect "[PASS] pgtable.huge-split" \
+		--expect "[PASS] pgtable.root-lifecycle" \
+		--expect "[PASS] pgtable.map-range" \
+		--expect "[PASS] pgtable.unmap-range" \
+		--expect "[PASS] pgtable.high-range" \
 		--expect "mem-lab: PASS" \
 		--forbid "[FAIL]" \
 		--forbid "PANIC:"

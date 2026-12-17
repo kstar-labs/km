@@ -80,15 +80,19 @@ typedef struct km_page_format {
 struct km_pgtable {
     const struct km_page_format *format;
     uint64_t root_pa;
+    bool root_owned; /* true: 由 km_pgtable_alloc_root 分配，destroy 时释放 */
 };
 
 /*
- * 页表页分配接口。map/unmap 只分配/释放中间表页；根表由调用者分配、
- * 清零、按 root_align 对齐后交给 km_pgtable_init()。根表不由这些 API 释放。
+ * 页表页分配接口。map/unmap 分配/释放中间表页；根表可以由调用者分配、
+ * 清零、按 root_align 对齐后交给 km_pgtable_init()，也可以由
+ * km_pgtable_alloc_root() 分配并标记所有权。destroy 会释放中间表；只有
+ * root_owned 的根表会被 destroy 释放。
  *
- * alloc_table 返回一块至少 align 对齐的原始页（不必清零）；核心会清零
- * level 对应的表大小。free_table 释放同一块。flush_tlb 可为 NULL；
- * 若提供，在修改完成后被调用，用于宿主/后端失效对应 VA 范围的 TLB。
+ * alloc_table 返回一块至少 align 对齐的原始页（不必清零），bytes/align
+ * 可能大于一个基础页（例如 Sv39x4 的 16 KiB 根表）。核心会清零相应字节。
+ * free_table 释放同一块。flush_tlb 可为 NULL；若提供，在修改/失效路径中被
+ * 调用，用于宿主/后端失效对应 VA 范围的 TLB。
  */
 struct km_pgtable_page_ops {
     void *ctx;
@@ -114,6 +118,25 @@ struct km_pgtable_walk_result {
  */
 km_status_t km_pgtable_init(struct km_pgtable *table, const struct km_page_format *format,
                             uint64_t root_pa);
+
+/*
+ * 向 pages 申请并清零一个根表，初始化 table 并标记 root_owned。
+ * 根表申请失败或返回地址不满足 root_align 时返回错误，不保留分配。
+ */
+km_status_t km_pgtable_alloc_root(struct km_pgtable *table,
+                                  const struct km_page_format *format,
+                                  const struct km_pgtable_page_ops *pages);
+
+/*
+ * 销毁整棵页表树：
+ *   - 清空/释放所有中间表页，叶页（数据页）不释放；
+ *   - root_owned 时释放根表并把 table->root_pa 置零；
+ *   - root_owned=false 时只清空根表内容，根表仍由调用者管理；
+ *   - 不处理 TLB/硬件激活；调用者应保证该页表树当前未被 CPU 激活；
+ *   - 遇到非法表项返回 KM_ERR_INVALID（此时可能已释放部分子树）。
+ */
+km_status_t km_pgtable_destroy(struct km_pgtable *table,
+                               const struct km_pgtable_page_ops *pages);
 
 /*
  * 只读遍历 page walk：
@@ -154,5 +177,33 @@ km_status_t km_pgtable_map_page(struct km_pgtable *table,
 km_status_t km_pgtable_unmap_page(struct km_pgtable *table,
                                   const struct km_pgtable_page_ops *pages,
                                   uint64_t va);
+
+/*
+ * 范围级 map/unmap。va/size 按基础页对齐，size 必须是基础页的整数倍。
+ *
+ * map_range:
+ *   - 目标范围必须全部未映射；任何基础页已被映射（包括被大页覆盖）返回
+ *     KM_ERR_BUSY，整个调用不修改页表；
+ *   - 逐基础页映射，PA 连续递增；不分配叶页；
+ *   - 中间表按需创建；任一步失败时回滚本次已建立的映射。映射状态恢复，
+ *     空中间表可能被回收；
+ *   - 成功后可能逐页调用 flush_tlb。
+ *
+ * unmap_range:
+ *   - 跳过未映射的子范围；全部/部分未映射都不是错误；
+ *   - 完整覆盖的大页直接清除；只覆盖一部分的大页先拆分，再清除范围内叶项；
+ *   - 清除后回收不再需要的中间表；
+ *   - 拆分所需表页分配失败或范围中出现非法/仍部分覆盖的大页时，回滚
+ *     本次拆分，范围保持原内容；
+ *   - 清除叶项后、释放中间表前调用 flush_tlb（包括被拆分的原始大页范围）；
+ *   - 不释放叶页。
+ */
+km_status_t km_pgtable_map_range(struct km_pgtable *table,
+                                 const struct km_pgtable_page_ops *pages,
+                                 uint64_t va, uint64_t pa, uint64_t size,
+                                 const struct km_pte_attrs *attrs);
+km_status_t km_pgtable_unmap_range(struct km_pgtable *table,
+                                   const struct km_pgtable_page_ops *pages,
+                                   uint64_t va, uint64_t size);
 
 #endif /* KM_PGTABLE_H */

@@ -1,8 +1,8 @@
 # 阶段 6b 契约：页表页、基础页 map/unmap 与大页拆分
 
 > 状态：**6b 页面粒度实现已完成（2026-12-17）；11 项 pgtable 测试通过。**
-> 阶段 6 仍未全部完成：范围级 map/unmap、根表分配/销毁、vmalloc、真实 TLB
-> 激活/多 CPU shootdown 仍未做。
+> 后续 [阶段 6c](stage6c-contract.md) 已补齐范围 map/unmap、根表分配/销毁和
+> 整树销毁；vmalloc、真实 TLB 激活/多 CPU shootdown 仍未做。
 > 关联：[阶段 6a 契约](stage6a-contract.md)、
 > [阶段 6b ADR](adr/0006-page-table-page-ops-map-split.md)、
 > [阶段 6b 日志](stage-logs/stage6b-map-unmap.md)。
@@ -116,8 +116,9 @@ km_status_t km_pgtable_unmap_page(struct km_pgtable *table,
 
 ## 8. 尚未完成
 
-- 范围级 map/unmap（连续 VA 长度、跨大页且原子回滚）；
-- 根表分配/销毁 API、整棵地址空间销毁与表页泄漏检查；
+- 范围级 map/unmap（连续 VA 长度、跨大页且原子回滚）——已在
+  [阶段 6c](stage6c-contract.md) 完成；
+- 根表分配/销毁 API、整棵地址空间销毁与表页泄漏检查——已在阶段 6c 完成；
 - 页表/叶页的引用计数、所有权标志、cache/memory type；
 - 真实 x86_64 页表激活、CR3/SAT P/VTTBR/hgatp、TLB shootdown、SMP 锁；
 - vmalloc/VA 区域管理、guard page、缺页；

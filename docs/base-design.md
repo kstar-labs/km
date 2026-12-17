@@ -208,7 +208,8 @@ mem-lab/
   `page_provider.h`、`slab.h`、`pgtable.h` 以及可选格式头
   `backends/*.h`；页大小由 `KM_CONFIG_PAGE_SHIFT` 配置（底座默认 4 KiB）；
 - `kernel/`：阶段 1 只有 `version.c` 占位；后续阶段加入了 memmap、bitmap PMM、
-  buddy、page_provider、slab、page walk/map/unmap；架构格式实现在 `backends/`；
+  buddy、page_provider、slab、page walk/map/unmap、范围事务和根表生命周期；
+  架构格式实现在 `backends/`；
 - `tests/test_runner.c`、`tests/base_tests.c`、`tests/qemu_harness.py`：测试协议与
   QEMU harness；
 - `make check-core-independence`：核心不得 include 架构/底座/kt 私有头。

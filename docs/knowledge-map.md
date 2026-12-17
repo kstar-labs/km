@@ -399,9 +399,11 @@ Linux 的 KASAN/KFENCE/SLUB debug/redzone/poison 是这类问题的防护网，�
 > 根表 bytes+align 由后端提供；核心只理解 ABSENT/TABLE/LEAF。当前支持
 > x86_64 4-level/EPT、AArch64 4K/stage-2、RISC-V Sv39/Sv39x4 G-stage；
 > Sv39x4 根表 16 KiB/2048 项、11-bit 根索引。阶段 6b 增加了基础页
-> map/unmap、表页分配/清零/回滚和大页拆分；范围 API、根表生命周期与真实
-> 硬件激活仍未做。见 [阶段 6a 契约](stage6a-contract.md)、
-> [阶段 6b 契约](stage6b-contract.md)、ADR 0005 和 ADR 0006。
+> map/unmap、表页分配/清零/回滚、大页拆分；阶段 6c 又加了范围事务、
+> 根表 alloc/destroy 和整树销毁。真实硬件激活/TLB、阶段 5 并发仍未做。
+> 见 [阶段 6a 契约](stage6a-contract.md)、
+> [阶段 6b 契约](stage6b-contract.md)、
+> [阶段 6c 契约](stage6c-contract.md)、ADR 0005/0006/0007。
 
 avatar-next 提供了一个可读的 walk/map 实现：
 
