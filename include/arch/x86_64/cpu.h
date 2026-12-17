@@ -18,6 +18,43 @@ static inline void arch_irq_disable(void)
     __asm__ volatile("cli" ::: "memory");
 }
 
+static inline void arch_irq_enable(void)
+{
+    __asm__ volatile("sti" ::: "memory");
+}
+
+static inline bool arch_irq_enabled(void)
+{
+    uint64_t flags;
+
+    __asm__ volatile("pushfq\n\tpopq %0" : "=r"(flags));
+    return (flags & (1ULL << 9)) != 0;
+}
+
+static inline uint64_t arch_irq_save(void)
+{
+    uint64_t flags;
+
+    __asm__ volatile("pushfq\n\tcli\n\tpopq %0"
+                     : "=r"(flags)
+                     :
+                     : "memory", "cc");
+    return flags;
+}
+
+static inline void arch_irq_restore(uint64_t flags)
+{
+    __asm__ volatile("pushq %0\n\tpopfq"
+                     :
+                     : "r"(flags)
+                     : "memory", "cc");
+}
+
+static inline void arch_cpu_relax(void)
+{
+    __asm__ volatile("pause" ::: "memory");
+}
+
 static inline void arch_halt(void)
 {
     __asm__ volatile("hlt" ::: "memory");

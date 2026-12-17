@@ -4,9 +4,9 @@
 > `docs/knowledge-map.md`；需要对照 Avatar 代码时读
 > `docs/avatar-next-mm-reading.md`。**当前代码和测试优先于旧文档。**
 >
-> **当前进度：阶段 0–4 已完成；6a/6b/6c（page walk、map/unmap、大页拆分、
->范围事务、根表生命周期、EPT/stage-2）已完成；阶段 5（并发/per-CPU）
->仍待做。下一步阶段 5 与 TLB 批次，随后真实激活；format pack 可并行。**
+> **当前进度：阶段 0–4、6a/6b/6c 已完成；阶段 5 进行中（5a-1 锁/IRQ/BSP
+>per-CPU 已完成，5a-2 SMP 底座待做）。下一步 5a-2，再进入分配器/页表并发；
+>真实激活与 TLB 批次随后；format pack 可并行。**
 > **最终目标：阶段 8 内存虚拟化（架构无关的 stage-2/EPT/G-stage 内存侧支持）。**
 >
 > 已确认的方向：mem-lab 独立于 task-lab/kt；实验底座自建；模块名 `km`；模块
@@ -271,10 +271,22 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 
 ### 阶段 5：并发与 per-CPU
 
-**先升级底座，再做并发语义**：
+**拆分（2026-12-17 确认，逐段验收）**：
 
-- 5a：SMP 启动、每 CPU 状态、spinlock/irqsave（这层属于底座，AI 主要搭建）；
-- 5b：让页分配器和 slab 在 SMP 下正确；然后引入 per-CPU 页缓存 / slab 缓存。
+- **5a-1**：宿主 IRQ/CPU port、spinlock/irqsave、当前 CPU 编号/数量、per-CPU
+  数组索引约定。**已完成**，但当前宿主仍是 BSP-only（`cpu_count=1`）。
+- **5a-2**：SMP 底座：CPU 发现、LAPIC、AP trampoline、每 CPU 状态和 AP
+  online。**待做**。
+- **5b-1**：PMM、buddy、slab 加锁并在 SMP 下做并发压力；远端释放路径。
+- **5b-2**：页表 map/unmap/range 的并发契约与锁；表页/根表销毁的并发语义。
+- **5c**：per-CPU 页缓存、slab 缓存、统计口径、耗尽/回灌。
+- **5d**：per-CPU TLB 批次、跨 CPU shootdown 接口；真实 TLB 指令等页表激活
+  阶段验证，不能伪造已清 TLB。
+
+**当前状态（5a-1）**：锁和 IRQ save/restore 已有 BSP 自测（3 项
+`lock.*`/`cpu.bsp-identity`）；没有 AP、没有 LAPIC、没有真实并发竞争测试。
+详见 `docs/stage5-contract.md`、`docs/stage-logs/stage5a1-lock-percpu.md` 和
+`docs/adr/0008-spinlock-host-concurrency.md`。
 
 **验收**：
 
@@ -319,9 +331,10 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 **状态（6a/6b/6c）**：用户要求先做虚拟内存，已完成页表几何、PTE codec、只读
 page walk、页面粒度 map/unmap、表页分配/清零/回滚、大页拆分、范围和根表
 生命周期。当前六种格式：x86_64 4-level/EPT、AArch64 4K/stage-2、RISC-V
-Sv39/Sv39x4 G-stage。15 项测试通过。真实页表激活/TLB shootdown、vmalloc 及
-阶段 5 并发仍待做；见 `docs/stage6a-contract.md`、`docs/stage6b-contract.md`、
-`docs/stage6c-contract.md` 及其日志和 ADR 0005/0006/0007。
+Sv39/Sv39x4 G-stage。15 项 `pgtable.*` 测试通过。阶段 5 进行中（5a-1 完成，
+5a-2 SMP 待做）；真实页表激活/TLB shootdown、vmalloc 仍待做；见
+`docs/stage6a-contract.md`、`docs/stage6b-contract.md`、`docs/stage6c-contract.md`
+及其日志和 ADR 0005/0006/0007。
 
 ### 阶段 7（可选，后续项目）：页生命周期与用户地址空间
 
@@ -526,6 +539,15 @@ Sv39/Sv39x4 G-stage。15 项测试通过。真实页表激活/TLB shootdown、vm
   - 文档见 [阶段 4 契约](docs/stage4-contract.md)、
     [阶段 4 日志](docs/stage-logs/stage4-slab.md) 和
     [ADR 0004](docs/adr/0004-slab-page-provider-choice.md)。
+- **阶段 5a-1（并发原语与 BSP per-CPU，阶段 5 进行中）**：
+  - 宿主 port 增加 IRQ save/restore、cpu_relax、CPU id/count；
+  - 新增 `km_spinlock`、`km_spinlock_lock_irqsave`/`unlock_irqrestore`；
+  - `KM_MAX_CPUS` 和 `KM_DEFINE_PERCPU`/`KM_THIS_CPU` 索引约定；
+  - x86_64 arch IRQ/IF/cpu_relax 实现；当前宿主为 BSP-only；
+  - 3 项 `lock.*`/`cpu.bsp-identity` 测试通过；**尚未验证互斥/真实 SMP**；
+  - 文档见 [阶段 5 契约](docs/stage5-contract.md)、
+    [5a-1 日志](docs/stage-logs/stage5a1-lock-percpu.md) 和
+    [ADR 0008](docs/adr/0008-spinlock-host-concurrency.md)。
 - **阶段 6a（页表几何/page walk）**：
   - 架构无关 geometry：运行时级数、每级索引 shift/bits、根表 bytes/align；
   - 只读 walk：ABSENT/TABLE/LEAF 分类、规范化权限位、canonical VA 校验；
@@ -564,9 +586,10 @@ Sv39/Sv39x4 G-stage。15 项测试通过。真实页表激活/TLB shootdown、vm
 
 **下一步**：
 
-1. 学习者审查阶段 2–4 与 6a/6b/6c 实现（范围事务、根表生命周期、1G 拆分、
-   页表后端和测试）；
-2. AI 编写阶段 5 并发/per-CPU 和 TLB 失效批次，随后做真实 x86_64 激活；
+1. 学习者审查 5a-1 的锁/IRQ/per-CPU 接口与测试，并确认 5a-2 的 SMP 底座
+   方案（CPU 发现/LAPIC/AP trampoline）；
+2. 完成 5a-2 后，逐段做 5b-1（页/slab 锁）、5b-2（页表并发）、5c（per-CPU
+   缓存）、5d（TLB 批次/shootdown 接口）；
 3. format pack 可作为独立低风险批次补 x86 LA57、RISC-V Sv48/Sv57，再按目标
    决定 AArch64 16K/64K；
 4. 阶段 8 开始前确认 x86 EPT、AArch64 stage-2 等二级后端和真实验证架构。
@@ -582,6 +605,7 @@ Sv39/Sv39x4 G-stage。15 项测试通过。真实页表激活/TLB shootdown、vm
 - [页表几何/后端 ADR](docs/adr/0005-page-table-geometry-backends.md)
 - [页表页/map/unmap ADR](docs/adr/0006-page-table-page-ops-map-split.md)
 - [范围/根表生命周期 ADR](docs/adr/0007-range-map-unmap-root-lifecycle.md)
+- [自旋锁/宿主并发 ADR](docs/adr/0008-spinlock-host-concurrency.md)
 - [内存虚拟化设计与知识地图](docs/memory-virtualization.md)
 - [底座设计提案](docs/base-design.md)
 - [阶段 2 契约](docs/stage2-contract.md)
@@ -596,6 +620,8 @@ Sv39/Sv39x4 G-stage。15 项测试通过。真实页表激活/TLB shootdown、vm
 - [阶段 6b 日志](docs/stage-logs/stage6b-map-unmap.md)
 - [阶段 6c 契约](docs/stage6c-contract.md)
 - [阶段 6c 日志](docs/stage-logs/stage6c-range-root.md)
+- [阶段 5 契约与拆分](docs/stage5-contract.md)
+- [阶段 5a-1 日志](docs/stage-logs/stage5a1-lock-percpu.md)
 - avatar-next 本地源码（相对路径 `../avatar-next/`）：
   - `include/mm/pmm.h`、`kernel/mm/pmm.c`
   - `include/mm/kmalloc.h`、`kernel/mm/kmalloc.c`

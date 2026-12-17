@@ -25,6 +25,7 @@ KM_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     bool buddy_selftest;
     bool slab_selftest;
     bool pgtable_selftest;
+    bool concurrency_selftest;
 
     console_init();
     console_write("\n");
@@ -41,6 +42,7 @@ KM_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     buddy_selftest = str_contains(cmdline, "selftest=buddy");
     slab_selftest = str_contains(cmdline, "selftest=slab");
     pgtable_selftest = str_contains(cmdline, "selftest=pgtable");
+    concurrency_selftest = str_contains(cmdline, "selftest=concurrency");
 
     if (str_contains(cmdline, "selftest=fatal-ud")) {
         console_write("selftest: triggering #UD\n");
@@ -50,6 +52,8 @@ KM_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     test_runner_reset();
     if (pgtable_selftest)
         pgtable_tests_run();
+    else if (concurrency_selftest)
+        concurrency_tests_run();
     else if (slab_selftest)
         slab_tests_run();
     else if (buddy_selftest)

@@ -39,6 +39,9 @@ void slab_tests_run(void);
 /* 阶段 6a：页表几何与 page walk 自测。 */
 void pgtable_tests_run(void);
 
+/* 阶段 5a-1：并发原语与 BSP per-CPU 自测。 */
+void concurrency_tests_run(void);
+
 #define TEST_CHECK(cond, message)             \
     do {                                      \
         if (!(cond)) {                        \
