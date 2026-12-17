@@ -13,6 +13,9 @@
 #include "km/types.h"
 #include "km/config.h"
 #include "km/page.h"
+#include "km/status.h"
+#include "km/memmap.h"
+#include "km/pmm.h"
 #include "km/version.h"
 
 #endif /* KM_KM_H */

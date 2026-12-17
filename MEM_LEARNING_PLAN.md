@@ -4,7 +4,8 @@
 > `docs/knowledge-map.md`；需要对照 Avatar 代码时读
 > `docs/avatar-next-mm-reading.md`。**当前代码和测试优先于旧文档。**
 >
-> **当前进度：阶段 0（知识地图）与阶段 1（独立底座 v0）已完成；下一步阶段 2。**
+> **当前进度：阶段 0（知识地图）与阶段 1（独立底座 v0）已完成；阶段 2 进行中**
+> （契约/测试骨架/桩已落盘，核心待学习者实现）。
 > **最终目标：阶段 8 内存虚拟化（架构无关的 stage-2/EPT/G-stage 内存侧支持）。**
 >
 > 已确认的方向：mem-lab 独立于 task-lab/kt；实验底座自建；模块名 `km`；模块
@@ -208,6 +209,10 @@ boot 信息、元数据 arena、模块配置要求的区间；输出可管理的
 - 用小型假内存实例制造 OOM；不在真实 256MB 上把内存吃光来测。
 
 **不做**：buddy/order、slab、SMP、per-CPU、回收。
+
+**状态**：契约与测试骨架已落盘（2026-12-17），核心待实现；契约摘要和 API
+评审点见 `docs/stage2-contract.md`。当前 `make test-pmm` 预期以
+`KM_ERR_UNIMPLEMENTED` 失败。
 
 ### 阶段 3：buddy 物理页分配器
 
@@ -471,6 +476,9 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
   （`KM_CONFIG_PAGE_SHIFT`），并加入 `make check-core-independence`。
 - **2026-12-17 范围确认**：模块只做内存抽象，不做 VMM/vCPU/VM-exit/设备模拟；
   阶段 8 只提供内存虚拟化的内存侧能力。
+- **阶段 2 开始**：公共错误码、memmap 归一化、PMM 契约、测试骨架和未实现桩
+  已落盘；`make test-pmm` 当前预期失败，等学习者实现 `kernel/memmap.c` 与
+  `kernel/pmm.c`。契约见 `docs/stage2-contract.md`。
 - **阶段 1（底座 v0）**：
   - x86_64 Multiboot1 启动、恒等映射、串口、IDT 异常、Multiboot 内存地图；
   - boot info/mmap/cmdline/内核映像的保留候选；64 KiB 静态元数据 arena；
@@ -483,9 +491,11 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 
 **下一步**：
 
-1. 你审查底座代码，至少回答知识地图 checkpoint 的前 8 题；有分歧先讨论。
-2. AI 给出阶段 2 的公共契约与测试骨架（内存地图/保留区/bitmap PMM）。
-3. 你审契约后实现阶段 2 核心。
+1. 你审查阶段 2 契约、公共头和测试（重点：`docs/stage2-contract.md` §7 的 API
+   评审点、错误优先级、arena/实例模型）；先确认或提出修改。
+2. 实现 `kernel/memmap.c`、`kernel/pmm.c`，不要为了通过测试改弱测试期望。
+3. 跑 `make test-pmm`，再跑 `make test`/`make test-all` 回归；完成后补阶段日志
+   和 tag，并把 `test-pmm` 纳入 `test-all`。
 4. 阶段 6 开始前确认页表后端边界；阶段 8 开始前确认后端位置、真实后端和验证
    架构（范围已确认：只做内存抽象，不做 VMM；见
    [内存虚拟化](docs/memory-virtualization.md) §7）。
@@ -498,6 +508,7 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 - [架构无关与内存虚拟化 ADR](docs/adr/0002-arch-independent-memory-virtualization.md)
 - [内存虚拟化设计与知识地图](docs/memory-virtualization.md)
 - [底座设计提案](docs/base-design.md)
+- [阶段 2 契约](docs/stage2-contract.md)
 - avatar-next 本地源码（相对路径 `../avatar-next/`）：
   - `include/mm/pmm.h`、`kernel/mm/pmm.c`
   - `include/mm/kmalloc.h`、`kernel/mm/kmalloc.c`

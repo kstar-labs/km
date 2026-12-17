@@ -27,6 +27,9 @@ unsigned test_runner_failed(void);
 /* v0 底座自测；include_deliberate_failure 用于验证失败路径本身。 */
 void base_tests_run(bool include_deliberate_failure);
 
+/* 阶段 2：内存地图归一化 + bitmap PMM 自测。 */
+void pmm_tests_run(void);
+
 #define TEST_CHECK(cond, message)             \
     do {                                      \
         if (!(cond)) {                        \

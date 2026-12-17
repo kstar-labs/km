@@ -20,7 +20,10 @@ stage-2/EPT/NPT/G-stage 提供内存侧支持。**模块只做内存抽象，不
   - QEMU `isa-debug-exit` 测试退出、超时与结果判定；
   - `km` 公共边界最小头和宿主 port（panic/log/物理虚拟转换）；
   - 没有任何 task、调度器、SMP、定时器或堆分配器。
-- **还没有 PMM/slab/页表核心 API**；阶段 2（内存地图 + bitmap PMM）尚未开始。
+- **阶段 2（进行中）**：内存地图 + bitmap PMM 的公共契约、公共头、测试骨架和
+  未实现桩已落盘；核心实现待学习者完成。`make test-pmm` 现在按设计以
+  `KM_ERR_UNIMPLEMENTED` 失败，实现完成后应全部 `[PASS]`。
+- **还没有 PMM/slab/页表核心实现**；阶段 2 的核心 API 契约已经存在。
 - 架构无关约束已记录在 [ADR 0002](docs/adr/0002-arch-independent-memory-virtualization.md)；
   页大小改为可配置（`KM_CONFIG_PAGE_SHIFT`），并加入核心 include 边界检查。
 - 内存虚拟化是最终目标，初步范围/设计见
@@ -40,6 +43,7 @@ make test-fallback    # 强制 mem_upper 回退地图
 make test-negative    # 故意失败，验证失败路径与 harness
 make test-exception   # 触发 #UD，验证异常现场和 panic
 make test-all         # 先检查核心不依赖架构/底座头，再运行以上四个测试
+make test-pmm         # 阶段 2 测试（当前预期失败，核心实现后应通过）
 make check-core-independence  # 只做核心 include 边界检查
 make clean
 ```
@@ -110,7 +114,9 @@ tests/                    测试入口、测试协议与 QEMU harness
    的实现、实测结果与踩过的坑。
 6. [`docs/memory-virtualization.md`](docs/memory-virtualization.md)：内存虚拟化的边界、
    三种架构差异、契约、阶段 8 拆分和 avatar-next 阅读路线。
-7. [`docs/adr/0002-arch-independent-memory-virtualization.md`](docs/adr/0002-arch-independent-memory-virtualization.md)：
+7. [`docs/stage2-contract.md`](docs/stage2-contract.md)：阶段 2 的 API、语义、错误码、
+   测试矩阵和待确认的设计选择。
+8. [`docs/adr/0002-arch-independent-memory-virtualization.md`](docs/adr/0002-arch-independent-memory-virtualization.md)：
    架构无关、页大小配置和内存虚拟化最终阶段的目标决策。
 
 ## 参考

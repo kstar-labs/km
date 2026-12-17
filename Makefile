@@ -51,8 +51,11 @@ C_SRCS := \
 	host/km_host.c \
 	lib/string.c \
 	kernel/version.c \
+	kernel/memmap.c \
+	kernel/pmm.c \
 	tests/test_runner.c \
-	tests/base_tests.c
+	tests/base_tests.c \
+	tests/pmm_tests.c
 
 ASM_SRCS := arch/x86_64/boot.S arch/x86_64/exception.S
 
@@ -65,7 +68,7 @@ QEMU_BASE := -machine q35 -accel $(QEMU_ACCEL) -cpu $(QEMU_CPU) -smp 1 -m 256M \
              -display none -monitor none -no-reboot \
              -device isa-debug-exit,iobase=0xf4,iosize=0x04
 
-.PHONY: all kernel run test test-fallback test-negative test-exception test-all check-core-independence clean
+.PHONY: all kernel run test test-fallback test-negative test-exception test-pmm test-all check-core-independence clean
 
 all: kernel
 
@@ -156,6 +159,36 @@ check-core-independence:
 	@if grep -R -n -E '#include[[:space:]]+"(arch/|host/|kt/|boot\.h|console\.h|multiboot\.h|panic\.h|platform\.h|serial\.h|string\.h|trap\.h|arg\.h|test\.h)' kernel include/km; then \
 		echo "check-core-independence: forbidden architecture/base include"; exit 1; \
 	else echo "check-core-independence: OK"; fi
+
+# 阶段 2 目标。核心还是 kernel/memmap.c、kernel/pmm.c 中的桩，因此当前会失败；
+# 学习者实现后，这个目标应通过，再把 test-pmm 加进 test-all。
+test-pmm: check-core-independence $(KERNEL_BIN)
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" --kernel "$(KERNEL_BIN)" \
+		--accel "$(QEMU_ACCEL)" --cpu "$(QEMU_CPU)" \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=pmm" \
+		--log $(BUILD_DIR)/test-pmm.log \
+		--expect "[mem-lab] x86_64 BSP reached C" \
+		--expect "boot: map source=multiboot-mmap" \
+		--expect "[PASS] pmm.memmap-normalize" \
+		--expect "[PASS] pmm.metadata-size" \
+		--expect "[PASS] pmm.init-errors" \
+		--expect "[PASS] pmm.basic-alloc-free" \
+		--expect "[PASS] pmm.raw-map" \
+		--expect "[PASS] pmm.reserved-exclusion" \
+		--expect "[PASS] pmm.free-errors" \
+		--expect "[PASS] pmm.reserve-overlap" \
+		--expect "[PASS] pmm.reserve-busy" \
+		--expect "[PASS] pmm.reserve-errors" \
+		--expect "[PASS] pmm.initial-reserved-overlap" \
+		--expect "[PASS] pmm.zero-address" \
+		--expect "[PASS] pmm.multiple-instances" \
+		--expect "[PASS] pmm.stress" \
+		--expect "[PASS] pmm.boot-map" \
+		--expect "mem-lab: PASS" \
+		--forbid "[FAIL]" \
+		--forbid "PANIC:"
 
 test-all: check-core-independence
 	@$(MAKE) --no-print-directory test
