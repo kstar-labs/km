@@ -41,15 +41,21 @@ stage-2/EPT/NPT/G-stage 提供内存侧支持。**模块只做内存抽象，不
   [docs/stage-logs/stage4-slab.md](docs/stage-logs/stage4-slab.md) 和
   [ADR 0004](docs/adr/0004-slab-page-provider-choice.md)。
 - **阶段 6a（页表几何 + page walk）已完成**：架构无关的页表 geometry、
-  运行时级数、PTE `ABSENT/TABLE/LEAF` 分类、只读 walk；新增 x86_64 4-level、
-  AArch64 4K 4-level、RISC-V Sv39、RISC-V Sv39x4 G-stage 四个格式后端
-  （Sv39x4 根表 16 KiB/2048 项）。6 项 `pgtable.*` 测试通过，`test-pgtable`
-  已纳入 `test-all`。契约/实现/限制见
-  [docs/stage6a-contract.md](docs/stage6a-contract.md)、
-  [docs/stage-logs/stage6a-pagewalk.md](docs/stage-logs/stage6a-pagewalk.md)
-  和 [ADR 0005](docs/adr/0005-page-table-geometry-backends.md)。
-- 下一步：阶段 6b（表页分配 / map / unmap / TLB）；阶段 5 的并发与 per-CPU
-  仍待实现（本轮按用户要求先做虚拟内存页表基础）。
+  运行时级数、PTE `ABSENT/TABLE/LEAF` 分类、只读 walk；初始四个格式后端
+  为 x86_64 4-level、AArch64 4K 4-level、RISC-V Sv39 和 Sv39x4 G-stage
+  （Sv39x4 根表 16 KiB/2048 项）。契约见
+  [docs/stage6a-contract.md](docs/stage6a-contract.md)。
+- **阶段 6b（页表页 + 基础页 map/unmap + 大页拆分）已完成**：新增
+  `km_pgtable_page_ops`、`km_pgtable_map_page`/`unmap_page`；表页分配/清零/
+  回滚、2M/1G 大页拆分、空中间表回收和 TLB 回调。补齐 x86_64 EPT 与 AArch64
+  stage-2，目前六种页表格式共用同一前端。11 项 `pgtable.*` 测试通过，
+  `test-pgtable` 已纳入 `test-all`。契约/实现/限制见
+  [docs/stage6b-contract.md](docs/stage6b-contract.md)、
+  [docs/stage-logs/stage6b-map-unmap.md](docs/stage-logs/stage6b-map-unmap.md)
+  和 [ADR 0006](docs/adr/0006-page-table-page-ops-map-split.md)。
+- 下一步：范围级 map/unmap、根表分配/销毁、vmalloc、真实页表激活和 TLB
+  shootdown；阶段 5 的并发与 per-CPU 仍待实现（本轮按用户要求先做虚拟内存
+  页表基础）。
 - 架构无关约束已记录在 [ADR 0002](docs/adr/0002-arch-independent-memory-virtualization.md)；
   页大小和 buddy max order 可配置（`KM_CONFIG_PAGE_SHIFT`、
   `KM_CONFIG_BUDDY_MAX_ORDER`），并加入核心 include 边界检查。
@@ -73,7 +79,7 @@ make test-all         # 先检查核心边界，再运行底座、PMM、buddy、
 make test-pmm         # 阶段 2：15 项内存地图 + bitmap PMM 测试
 make test-buddy       # 阶段 3：13 项 order buddy 测试
 make test-slab        # 阶段 4：12 项 slab/kmalloc 测试
-make test-pgtable     # 阶段 6a：6 项页表几何/page walk 测试
+make test-pgtable     # 阶段 6a/6b：11 项页表 walk/map/unmap 测试
 make check-core-independence  # 只做核心 include 边界检查
 make clean
 ```
@@ -102,8 +108,8 @@ mem-lab: PASS
 ```
 
 阶段 2/3/4 分别由 `make test-pmm`（15 项）、`make test-buddy`（13 项）和
-`make test-slab`（12 项）验证，阶段 6a 由 `make test-pgtable`（6 项）验证，
-均全部 `[PASS]`；`make test-all` 会先做核心边界检查，再串行跑全部目标。
+`make test-slab`（12 项）验证，阶段 6a/6b 由 `make test-pgtable`（11 项）
+验证，均全部 `[PASS]`；`make test-all` 会先做核心边界检查，再串行跑全部目标。
 
 ## 目录
 
@@ -120,10 +126,11 @@ docs/
   adr/0003-buddy-order-allocator.md
   adr/0004-slab-page-provider-choice.md
   adr/0005-page-table-geometry-backends.md
+  adr/0006-page-table-page-ops-map-split.md
   stage-logs/             阶段记录
 include/km/               模块公共头（types/config/page/status/memmap/pmm/buddy/page_provider/slab/pgtable/version/host）
 include/km/backends/      可选的架构页表格式声明（x86_64/aarch64/riscv64）
-kernel/                   模块核心（memmap、PMM、buddy、page_provider、slab、pgtable walk）
+kernel/                   模块核心（memmap、PMM、buddy、page_provider、slab、pgtable walk/map/unmap）
 backends/                 架构页表格式实现（纯格式，不含 CPU 指令）
 arch/x86_64/              实验底座：boot、异常、IDT、链接脚本
 host/                     实验底座：kernel_main、串口、内存地图、port 实现
@@ -177,6 +184,12 @@ tests/                    测试入口、测试协议与 QEMU harness
     PTE codec、walk API、四种格式和后端边界。
 18. [`docs/stage-logs/stage6a-pagewalk.md`](docs/stage-logs/stage6a-pagewalk.md)：
     阶段 6a 的实现、测试、限制和下一步。
+19. [`docs/adr/0006-page-table-page-ops-map-split.md`](docs/adr/0006-page-table-page-ops-map-split.md)：
+    页表页回调、基础页 map/unmap、大页拆分和 TLB 接口决策。
+20. [`docs/stage6b-contract.md`](docs/stage6b-contract.md)：阶段 6b 的 API、
+    map/unmap 语义、回滚/拆分、六种格式和限制。
+21. [`docs/stage-logs/stage6b-map-unmap.md`](docs/stage-logs/stage6b-map-unmap.md)：
+    阶段 6b 的实现、测试、限制和下一步。
 
 ## 参考
 

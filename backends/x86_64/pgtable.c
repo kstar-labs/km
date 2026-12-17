@@ -146,3 +146,120 @@ const struct km_page_format km_page_format_x86_64_4level = {
     .geometry = &x86_geometry,
     .ops = &x86_ops,
 };
+
+
+/* ── x86_64 EPT（guest physical -> host physical）──────────────── */
+
+#define EPT_READ   (1ULL << 0)
+#define EPT_WRITE  (1ULL << 1)
+#define EPT_EXEC   (1ULL << 2)
+#define EPT_LARGE  (1ULL << 7)
+#define EPT_MT_WB  (6ULL << 3)
+#define EPT_RWX    (EPT_READ | EPT_WRITE | EPT_EXEC)
+
+static const struct km_page_geometry ept_geometry = {
+    .levels = 4,
+    .page_shift = 12,
+    .entry_bits = 64,
+    .va_bits = 48,
+    .root_bytes = 4096,
+    .root_align = 4096,
+    .level = {
+        { .index_shift = 12, .index_bits = 9, .can_leaf = true },
+        { .index_shift = 21, .index_bits = 9, .can_leaf = true },
+        { .index_shift = 30, .index_bits = 9, .can_leaf = true },
+        { .index_shift = 39, .index_bits = 9, .can_leaf = false },
+    },
+};
+
+static km_status_t ept_decode(const struct km_page_geometry *geometry, uint64_t entry,
+                              unsigned level, struct km_pte_decoded *out)
+{
+    uint64_t leaf_size;
+
+    if (geometry == NULL || out == NULL || level >= geometry->levels)
+        return KM_ERR_INVALID;
+    *out = (struct km_pte_decoded){ 0 };
+    out->kind = KM_PTE_ABSENT;
+
+    if ((entry & EPT_RWX) == 0)
+        return KM_OK;
+
+    if (level == 0) {
+        out->kind = KM_PTE_LEAF;
+    } else if ((entry & EPT_LARGE) != 0) {
+        out->kind = KM_PTE_LEAF;
+    } else {
+        out->kind = KM_PTE_TABLE;
+        out->pa = entry & X86_PTE_ADDR_MASK;
+        return KM_OK;
+    }
+
+    if (!geometry->level[level].can_leaf)
+        return KM_ERR_INVALID;
+    leaf_size = (uint64_t)1U << geometry->level[level].index_shift;
+    out->pa = (entry & X86_PTE_ADDR_MASK) & ~(leaf_size - 1U);
+    out->attrs.read = (entry & EPT_READ) != 0;
+    out->attrs.write = (entry & EPT_WRITE) != 0;
+    out->attrs.execute = (entry & EPT_EXEC) != 0;
+    return KM_OK;
+}
+
+static km_status_t ept_encode(const struct km_page_geometry *geometry, unsigned level,
+                              enum km_pte_kind kind, uint64_t pa,
+                              const struct km_pte_attrs *attrs, uint64_t *out_entry)
+{
+    uint64_t leaf_size;
+
+    if (geometry == NULL || out_entry == NULL || level >= geometry->levels)
+        return KM_ERR_INVALID;
+    if ((pa & ~X86_PTE_ADDR_MASK) != 0 || (pa & 0xFFFU) != 0)
+        return KM_ERR_INVALID;
+
+    if (kind == KM_PTE_TABLE) {
+        if (level == 0)
+            return KM_ERR_INVALID;
+        *out_entry = (pa & X86_PTE_ADDR_MASK) | EPT_RWX;
+        return KM_OK;
+    }
+
+    if (kind != KM_PTE_LEAF || attrs == NULL || !geometry->level[level].can_leaf)
+        return KM_ERR_INVALID;
+    if (!attrs->read && !attrs->write && !attrs->execute)
+        return KM_ERR_INVALID;
+    leaf_size = (uint64_t)1U << geometry->level[level].index_shift;
+    if ((pa & (leaf_size - 1U)) != 0)
+        return KM_ERR_INVALID;
+
+    *out_entry = (pa & X86_PTE_ADDR_MASK) | EPT_MT_WB;
+    if (attrs->read)
+        *out_entry |= EPT_READ;
+    if (attrs->write)
+        *out_entry |= EPT_WRITE;
+    if (attrs->execute)
+        *out_entry |= EPT_EXEC;
+    if (level > 0)
+        *out_entry |= EPT_LARGE;
+    return KM_OK;
+}
+
+static km_status_t ept_validate_va(const struct km_page_geometry *geometry, uint64_t va)
+{
+    if (geometry == NULL || geometry->va_bits == 0 || geometry->va_bits >= 64U)
+        return KM_ERR_INVALID;
+    if ((va >> geometry->va_bits) != 0)
+        return KM_ERR_INVALID;
+    return KM_OK;
+}
+
+static const struct km_page_backend_ops ept_ops = {
+    .decode = ept_decode,
+    .encode = ept_encode,
+    .validate_va = ept_validate_va,
+};
+
+const struct km_page_format km_page_format_x86_64_ept = {
+    .name = "x86_64-ept-4level",
+    .geometry = &ept_geometry,
+    .ops = &ept_ops,
+};

@@ -82,6 +82,21 @@ struct km_pgtable {
     uint64_t root_pa;
 };
 
+/*
+ * 页表页分配接口。map/unmap 只分配/释放中间表页；根表由调用者分配、
+ * 清零、按 root_align 对齐后交给 km_pgtable_init()。根表不由这些 API 释放。
+ *
+ * alloc_table 返回一块至少 align 对齐的原始页（不必清零）；核心会清零
+ * level 对应的表大小。free_table 释放同一块。flush_tlb 可为 NULL；
+ * 若提供，在修改完成后被调用，用于宿主/后端失效对应 VA 范围的 TLB。
+ */
+struct km_pgtable_page_ops {
+    void *ctx;
+    km_status_t (*alloc_table)(void *ctx, size_t bytes, size_t align, uint64_t *out_pa);
+    void (*free_table)(void *ctx, uint64_t pa, size_t bytes);
+    void (*flush_tlb)(void *ctx, uint64_t va, uint64_t size);
+};
+
 struct km_pgtable_walk_result {
     bool mapped;
     uint64_t pa;      /* va 对应的最终物理地址（仅 mapped 时有效） */
@@ -111,5 +126,33 @@ km_status_t km_pgtable_init(struct km_pgtable *table, const struct km_page_forma
  */
 km_status_t km_pgtable_walk(const struct km_pgtable *table, uint64_t va,
                             struct km_pgtable_walk_result *out);
+
+/*
+ * 映射/撤销一个基础页（1 << page_shift 字节）。
+ *
+ * map_page:
+ *   - 目标基础页已经是叶项：KM_ERR_BUSY；
+ *   - 目标被更大的叶项（2M/1G block）覆盖：按需拆分该大页，把目标基础页
+ *     替换成新的叶项；失败时恢复原页表状态（包括释放新建表页）；
+ *   - 中间表缺失：向 pages 申请表页、清零、安装；失败时回滚所有新建表页；
+ *   - 不分配/不释放叶页，也不检查 PA 是否真实存在；
+ *   - 成功后调用 flush_tlb(va, base_page_size)（若提供）。
+ *
+ * unmap_page:
+ *   - 目标未映射：KM_ERR_NOT_ALLOCATED；
+ *   - 目标被测序页（大页）覆盖：拆到基础页后清除目标项；
+ *   - 成功后清除不再需要的空中间表页（根表除外），并在释放表页前调用
+ *     flush_tlb；不释放叶页；
+ *   - 拆分所用表页分配失败时回滚，目标映射保持不变。
+ *
+ * pages 必须提供 alloc_table/free_table；未提供的回滚能力无法完成。
+ */
+km_status_t km_pgtable_map_page(struct km_pgtable *table,
+                                const struct km_pgtable_page_ops *pages,
+                                uint64_t va, uint64_t pa,
+                                const struct km_pte_attrs *attrs);
+km_status_t km_pgtable_unmap_page(struct km_pgtable *table,
+                                  const struct km_pgtable_page_ops *pages,
+                                  uint64_t va);
 
 #endif /* KM_PGTABLE_H */

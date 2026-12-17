@@ -9,7 +9,7 @@
 #   make test-pmm       阶段 2：memmap + bitmap PMM 自测
 #   make test-buddy     阶段 3：order buddy 自测
 #   make test-slab      阶段 4：slab/kmalloc 自测
-#   make test-pgtable   阶段 6a：页表几何/page walk 自测
+#   make test-pgtable   阶段 6a/6b：page walk、map/unmap、大页拆分自测
 #   make test-all       核心边界检查 + 全部测试目标
 #   make clean
 
@@ -272,7 +272,12 @@ test-pgtable: check-core-independence $(KERNEL_BIN)
 		--expect "[PASS] pgtable.aarch64" \
 		--expect "[PASS] pgtable.riscv64-sv39" \
 		--expect "[PASS] pgtable.riscv64-sv39x4" \
+		--expect "[PASS] pgtable.x86-ept" \
+		--expect "[PASS] pgtable.aarch64-stage2" \
 		--expect "[PASS] pgtable.invalid" \
+		--expect "[PASS] pgtable.map-unmap" \
+		--expect "[PASS] pgtable.map-rollback" \
+		--expect "[PASS] pgtable.huge-split" \
 		--expect "mem-lab: PASS" \
 		--forbid "[FAIL]" \
 		--forbid "PANIC:"

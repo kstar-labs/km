@@ -56,8 +56,8 @@ walk。当前 avatar-next 几何并不统一：
 
 ## 待定
 
-- 是否在阶段 6b 采用后端提供表页分配回调，还是由核心通过 page provider
-  分配后缓存/清零；
+- 表页分配方式已由 [ADR 0006](0006-page-table-page-ops-map-split.md) 确定为
+  `km_pgtable_page_ops` 回调，核心清零；
 - TLB/根表激活接口放在宿主 port 还是架构后端；
 - stage-2/EPT/AArch64 stage-2 是否复用同一 walker，还是保留后端接管 walk 的
   扩展点。

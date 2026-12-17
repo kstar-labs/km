@@ -1,11 +1,14 @@
 # 阶段 6a 契约：页表几何、PTE codec 与 page walk
 
 > 状态：**页表几何/三架构 page walk 基础已实现（2026-12-17）；6 项测试通过。**
-> 这只是阶段 6 的第一段：表页分配、map/unmap、TLB、vmalloc 和硬件激活尚未实现。
+> 这只是阶段 6 的第一段。后续 [阶段 6b](stage6b-contract.md) 已补齐 EPT/
+> AArch64 stage-2 两种格式和页面粒度 map/unmap；表页树销毁、范围事务、
+> vmalloc、TLB 硬件激活仍未实现。
 > 关联：[学习计划](../MEM_LEARNING_PLAN.md)、
 > [阶段 6 ADR](adr/0005-page-table-geometry-backends.md)、
 > [内存虚拟化设计](memory-virtualization.md)、
-> [阶段 6a 日志](stage-logs/stage6a-pagewalk.md)。
+> [阶段 6a 日志](stage-logs/stage6a-pagewalk.md)、
+> [阶段 6b 契约](stage6b-contract.md)。
 
 ## 1. 范围
 
