@@ -11,6 +11,7 @@
 #   make test-slab      阶段 4：slab/kmalloc 自测
 #   make test-pgtable   阶段 6a/6b/6c：walk、map/unmap、范围、生命周期自测
 #   make test-page-cache 可选 km_page_cache 层自测
+#   make test-activation 阶段 6d：x86_64 真实页表激活/本地 TLB 自测
 #   make single-header  生成 build/single-header/km.h（STB 单头发布）
 #   make check-single-header 独立编译/链接单头
 #   make test-all       核心边界/单头检查 + 全部测试目标
@@ -57,6 +58,7 @@ C_SRCS := \
 	host/panic.c \
 	host/platform.c \
 	host/km_host.c \
+	arch/x86_64/mmu.c \
 	lib/string.c \
 	kernel/version.c \
 	kernel/memmap.c \
@@ -64,6 +66,7 @@ C_SRCS := \
 	kernel/buddy.c \
 	kernel/page_provider.c \
 	kernel/page_cache.c \
+	kernel/mmu.c \
 	kernel/slab.c \
 	kernel/pgtable.c \
 	backends/x86_64/pgtable.c \
@@ -75,7 +78,8 @@ C_SRCS := \
 	tests/buddy_tests.c \
 	tests/slab_tests.c \
 	tests/pgtable_tests.c \
-	tests/page_cache_tests.c
+	tests/page_cache_tests.c \
+	tests/activation_tests.c
 
 ASM_SRCS := arch/x86_64/boot.S arch/x86_64/exception.S
 
@@ -88,7 +92,7 @@ QEMU_BASE := -machine q35 -accel $(QEMU_ACCEL) -cpu $(QEMU_CPU) -smp 1 -m 256M \
              -display none -monitor none -no-reboot \
              -device isa-debug-exit,iobase=0xf4,iosize=0x04
 
-.PHONY: all kernel run test test-fallback test-negative test-exception test-pmm test-buddy test-slab test-pgtable test-page-cache test-all single-header check-single-header check-core-independence clean
+.PHONY: all kernel run test test-fallback test-negative test-exception test-pmm test-buddy test-slab test-pgtable test-page-cache test-activation test-all single-header check-single-header check-core-independence clean
 
 all: kernel
 
@@ -310,6 +314,22 @@ test-page-cache: check-core-independence $(KERNEL_BIN)
 		--forbid "[FAIL]" \
 		--forbid "PANIC:"
 
+# 阶段 6d-1：x86_64 单核真实激活烟测。
+test-activation: check-core-independence $(KERNEL_BIN)
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" --kernel "$(KERNEL_BIN)" \
+		--accel "$(QEMU_ACCEL)" --cpu "$(QEMU_CPU)" \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=activation" \
+		--log $(BUILD_DIR)/test-activation.log \
+		--expect "[mem-lab] x86_64 BSP reached C" \
+		--expect "boot: map source=multiboot-mmap" \
+		--expect "[PASS] activation.mmu-api" \
+		--expect "[PASS] activation.x86_64-cr3" \
+		--expect "mem-lab: PASS" \
+		--forbid "[FAIL]" \
+		--forbid "PANIC:"
+
 single-header:
 	python3 tools/amalgamate.py
 
@@ -326,6 +346,7 @@ test-all: check-core-independence check-single-header
 	@$(MAKE) --no-print-directory test-slab
 	@$(MAKE) --no-print-directory test-pgtable
 	@$(MAKE) --no-print-directory test-page-cache
+	@$(MAKE) --no-print-directory test-activation
 
 -include $(DEPS)
 

@@ -63,7 +63,7 @@ buddy/slab 的 per-CPU 缓存设计仍待做；本阶段的 `km_page_cache` 是�
 
 - 生成器：`tools/amalgamate.py`；
 - 输出：`build/single-header/km.h`；
-- 当前生成 17 个公共头、1 个内部头、11 个源文件；
+- 当前生成 18 个公共头、1 个内部头、12 个源文件；
 - `make check-single-header` 在 `-nostdinc` 下用最小 host stub 编译并链接；
 - 生成器拒绝非模块 include，并用私有 `KM_AMALGAM_*` 宏处理单 TU 下的部分
   file-local static 函数重名；模块化构建不受影响；
@@ -139,7 +139,7 @@ free 只有 25 次进入中央锁：1 次初始远端页准备 + 每 CPU 的 3 �
 ```text
 mem-lab:
   make test-page-cache     → 5 项 page_cache.* 通过
-  make check-single-header → OK (17 public, 1 private, 11 sources)
+  make check-single-header → OK (18 public, 1 private, 12 sources)
   make test-all            → 全部测试 + 单头检查通过
 
 kt-demo x86_64, 4 CPUs:

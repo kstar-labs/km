@@ -19,6 +19,7 @@
 #include "km/buddy.h"
 #include "km/page_provider.h"
 #include "km/page_cache.h"
+#include "km/mmu.h"
 #include "km/slab.h"
 #include "km/pgtable.h"
 #include "km/version.h"

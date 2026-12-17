@@ -11,8 +11,9 @@ stage-2/EPT/NPT/G-stage 提供内存侧支持。**模块只做内存抽象，不
 
 ## 当前状态（2026-12-17）
 
-当前模块版本 `km` **0.2.0**；`km-0.1.0` 是首个 STB 发布，0.2.0 增加了可选的
-`km_page_cache` 层。
+当前开发版本 `km` **0.3.0**；`km-0.1.0` 是首个 STB 发布，0.2.0 增加了可选的
+`km_page_cache` 层，0.3.0（开发中）增加了可选的 `km_mmu_ops` 激活/TLB 接口。
+阶段 6d 尚未完成，因此 0.3.0 暂未打 tag。
 
 - 阶段 0（知识地图、学习路线、avatar-next 阅读指南、独立模块 ADR）已完成。
 - 阶段 1（独立实验底座 v0）已完成并通过自测：
@@ -79,9 +80,16 @@ stage-2/EPT/NPT/G-stage 提供内存侧支持。**模块只做内存抽象，不
   [STB/集成日志](docs/stage-logs/stage5-kt-stb-release.md)、
   [per-CPU cache 原型日志](docs/stage-logs/stage5-percpu-cache.md) 和
   [page-cache API 日志](docs/stage-logs/stage5-page-cache-api.md)。
-- 下一步：阶段 5 余下的 buddy/slab SMP 压力、页表并发和 TLB 集成；之后是
-  真实页表激活、vmalloc/VA 和高层缺页/COW；format pack（x86 LA57、
-  RISC-V Sv48/Sv57）可并行。
+- **阶段 6d（真实激活 + TLB）进行中**：新增可选 `km_mmu_ops`
+  （activate/flush_range/flush_all/barrier）；x86_64 底座已经用 km 构造新根、
+  真实写 CR3 并继续在新根下运行代码/栈/测试页（`make test-activation`）。
+  本地 TLB 负向验证、break-before-make、跨 CPU shootdown 和 SAT P/VTTBR/hgatp
+  后端仍待做。契约/决策见
+  [docs/stage6d-contract.md](docs/stage6d-contract.md) 和
+  [ADR 0011](docs/adr/0011-mmu-activation-tlb-ops.md)。
+- 下一步：阶段 6d 的本地 TLB/BBM 和跨 CPU shootdown；阶段 5 余下的
+  buddy/slab SMP 压力和页表并发也可继续；之后是 vmalloc/VA 和高层缺页/COW；
+  format pack（x86 LA57、RISC-V Sv48/Sv57）可并行。
 - 架构无关约束已记录在 [ADR 0002](docs/adr/0002-arch-independent-memory-virtualization.md)；
   页大小和 buddy max order 可配置（`KM_CONFIG_PAGE_SHIFT`、
   `KM_CONFIG_BUDDY_MAX_ORDER`），并加入核心 include 边界检查。
@@ -107,6 +115,7 @@ make test-buddy       # 阶段 3：13 项 order buddy 测试
 make test-slab        # 阶段 4：12 项 slab/kmalloc 测试
 make test-pgtable     # 阶段 6a/6b/6c：15 项页表 walk/map/unmap/范围/根表测试
 make test-page-cache  # 可选 km_page_cache 层：5 项测试
+make test-activation  # 阶段 6d：x86_64 真实页表激活（2 项）
 make single-header    # 生成 STB 单头 build/single-header/km.h
 make check-single-header  # 单头独立编译/链接检查
 make check-core-independence  # 只做核心 include 边界检查
@@ -138,8 +147,9 @@ mem-lab: PASS
 
 阶段 2/3/4 分别由 `make test-pmm`（15 项）、`make test-buddy`（13 项）和
 `make test-slab`（12 项）验证，阶段 6a/6b/6c 由 `make test-pgtable`（15 项）
-验证；可选 `km_page_cache` 由 `make test-page-cache`（5 项）验证，均全部
-`[PASS]`；`make test-all` 会先做核心边界检查和单头检查，再串行跑全部目标。
+验证；可选 `km_page_cache` 由 `make test-page-cache`（5 项）验证，阶段 6d
+单核激活由 `make test-activation`（2 项）验证，均全部 `[PASS]`；`make test-all`
+会先做核心边界检查和单头检查，再串行跑全部目标。
 
 ## STB 单头发布与 kt 集成
 
@@ -148,8 +158,8 @@ make single-header        # 生成 build/single-header/km.h
 make check-single-header  # 最小 host stub + -nostdinc 独立编译/链接
 ```
 
-- 单头包含 17 个公共头（含 host port、page cache 和六种页表格式声明）、1 个内部头、
-  `kernel/` 与 `backends/` 的全部 11 个源文件；
+- 单头包含 18 个公共头（含 host port、page cache、mmu 接口和六种页表格式声明）、
+  1 个内部头、`kernel/` 与 `backends/` 的全部 12 个源文件；
 - 在恰好一个 C 翻译单元中 `#define KM_IMPLEMENTATION` 后包含 `km.h`，其它
   翻译单元只包含 `km.h`；
 - 跨源同名 file-local static 函数由生成器在单 TU 内用私有宏重命名，源文件
@@ -184,14 +194,16 @@ docs/
   adr/0007-range-map-unmap-root-lifecycle.md
   adr/0009-km-stb-kt-integration.md
   adr/0010-explicit-page-cache-layer.md
+  adr/0011-mmu-activation-tlb-ops.md
   page-cache-contract.md  可选 km_page_cache 的 API/锁序/统计/测试
+  stage6d-contract.md     阶段 6d：真实激活与 TLB
   stage-logs/             阶段记录
-include/km/               模块公共头（types/config/page/status/memmap/pmm/buddy/page_provider/page_cache/slab/pgtable/version/host）
+include/km/               模块公共头（types/config/page/status/memmap/pmm/buddy/page_provider/page_cache/mmu/slab/pgtable/version/host）
 include/km/backends/      六个页表格式声明（x86_64/aarch64/riscv64）
 tools/                    单头生成工具（amalgamate.py）
-kernel/                   模块核心（memmap、PMM、buddy、page_provider、page_cache、slab、pgtable walk/map/unmap）
+kernel/                   模块核心（memmap、PMM、buddy、page_provider、page_cache、mmu 封装、slab、pgtable walk/map/unmap）
 backends/                 架构页表格式实现（纯格式，不含 CPU 指令）
-arch/x86_64/              实验底座：boot、异常、IDT、链接脚本
+arch/x86_64/              实验底座：boot、异常、IDT、MMU 激活/TLB、链接脚本
 host/                     实验底座：kernel_main、串口、内存地图、port 实现
 lib/                      底座自有最小字符串函数
 tests/                    测试入口、测试协议与 QEMU harness
@@ -269,6 +281,12 @@ tests/                    测试入口、测试协议与 QEMU harness
     的 API、锁序契约、统计口径、OOM 宿主职责和测试。
 31. [`docs/stage-logs/stage5-page-cache-api.md`](docs/stage-logs/stage5-page-cache-api.md)：
     page-cache API 实现、demo 接入、OOM 测试和 1/4/8 CPU 日志。
+32. [`docs/adr/0011-mmu-activation-tlb-ops.md`](docs/adr/0011-mmu-activation-tlb-ops.md)：
+    激活/TLB 作为宿主 `km_mmu_ops`、核心不直接操作 CR3/TLB 的决策。
+33. [`docs/stage6d-contract.md`](docs/stage6d-contract.md)：阶段 6d 的激活/TLB
+    范围、6d-1 实现、真实测试和后续 BBM/shootdown。
+34. [`docs/stage-logs/stage6d-x86-activation.md`](docs/stage-logs/stage6d-x86-activation.md)：
+    x86_64 单核真实 CR3 激活的实现、测试和当前限制。
 
 ## 参考
 

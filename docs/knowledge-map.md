@@ -592,8 +592,10 @@ mem-lab 在阶段 2–4 明确单核，阶段 5 才引入这一整块；这是�
 安排，不是遗忘并发。当前采用的方式是：**km 保持无锁、纯内存**，阶段 5 的
 SMP/per-CPU/TLB 验证放在 `task_lab_demo/kt-demo` 中。PMM 使用 km 的可选
 `km_page_cache` + `km_page_provider`；宿主负责 CPU 映射、锁和 OOM 回收，
-慢路径锁序固定为 central -> cache。回写顺序是 demo 复现/验证 → mem-lab/km
-或 kt 修复 → 重新发布 STB 单头。
+慢路径锁序固定为 central -> cache。阶段 6d 正在把 CR3/INVLPG 这类激活/TLB
+操作放到宿主的 `km_mmu_ops` 上，核心仍不直接写寄存器；x86_64 单核真实激活
+已经通过，BBM 和跨 CPU shootdown 仍待做。回写顺序是 demo 复现/验证 →
+mem-lab/km 或 kt 修复 → 重新发布 STB 单头。
 
 ## 8. 失败模式清单
 
