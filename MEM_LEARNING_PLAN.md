@@ -8,8 +8,8 @@
 > **最终目标：阶段 8 内存虚拟化（架构无关的 stage-2/EPT/G-stage 内存侧支持）。**
 >
 > 已确认的方向：mem-lab 独立于 task-lab/kt；实验底座自建；模块名 `km`；模块
-> **架构无关**；核心代码由学习者自己写，AI 负责知识地图、契约、测试、审查和
-> 对照分析。
+> **架构无关**；**只做内存抽象，不做 VMM/vCPU**；核心代码由学习者自己写，
+> AI 负责知识地图、契约、测试、审查和对照分析。
 
 ## 0. 一句话目标
 
@@ -314,9 +314,10 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 
 ### 阶段 8（最终阶段）：内存虚拟化
 
-**目标**：为 stage-2 / EPT / NPT / G-stage 提供架构无关的内存侧支持，使一个
-VMM 可以把 guest 物理内存和二级翻译交给 `km`，而不用把页表格式/缺页竞态/所有权
-逻辑复制到 VMM 里。
+**目标**：把内存虚拟化中**内存相关的抽象**（guest 物理内存、二级地址翻译、
+按需缺页映射、TLB、所有权）做成架构无关的 `km` 能力，使一个外部 VMM 可以复用
+它们；**不实现 VMM 本身**（vCPU、VM-exit、设备模拟等仍归宿主）。这是用户
+确认的范围。
 
 **先读**：[内存虚拟化设计与知识地图](docs/memory-virtualization.md)、
 [ADR 0002](docs/adr/0002-arch-independent-memory-virtualization.md)。
@@ -325,8 +326,8 @@ VMM 可以把 guest 物理内存和二级翻译交给 `km`，而不用把页表�
 
 - 做：guest 地址空间（RAM/MMIO/保留/identity 窗口）、二级页表后端接口、
   按需缺页映射、查询/权限/块映射、TLB 失效、页/表页所有权、并发缺页、统计；
-- 不做（除非范围变更）：vCPU 运行循环、VM-exit/EL2/H extension decode、设备
-  模拟、guest 启动、vCPU 调度；
+- 不做：vCPU 运行循环、VM-exit/EL2/H extension decode、设备模拟、guest 启动、
+  vCPU 调度（范围已确认，不属于本模块）；
 - 核心仍架构无关：x86 EPT、AArch64 stage-2、RISC-V G-stage 是后端的实例，
   不是核心里的 #ifdef；第一个真实后端和验证架构在阶段 8 前决定。
 
@@ -335,9 +336,9 @@ VMM 可以把 guest 物理内存和二级翻译交给 `km`，而不用把页表�
 - **8a**：guest 内存对象、翻译后端接口、mock 后端；在无硬件条件下验证区域/
   所有权/失败/并发/统计；
 - **8b**：首个真实后端 + 页表结构测试（根表/中间表/4K/2M/权限/查询/销毁）；
-  若环境支持，再做最小 vCPU/guest 的 fault/retry/TLB 验证；
-- **8c**：接入缺页路径（RAM 缺页不推进 guest PC，MMIO 才推进）、多 vCPU 同页/
-  同块 fault、OOM/部分块映射失败、lookup 成功判据、TLB shootdown；
+  若环境支持，再在**测试宿主**里做最小 vCPU/guest 的 fault/retry/TLB 验证；
+- **8c**：与宿主的缺页处理对接（RAM 缺页不推进 guest PC，MMIO 才推进）、多 vCPU
+  同页/同块 fault、OOM/部分块映射失败、lookup 成功判据、TLB shootdown；
 - **8d**：销毁/隔离/泄漏/非 owned 页保护，最终验收。
 
 **验收**：
@@ -354,8 +355,8 @@ VMM 可以把 guest 物理内存和二级翻译交给 `km`，而不用把页表�
 - 真实硬件验证环境若不可用，必须在阶段 8 开始前解决/调整验证架构，不能用
   mock 结果冒充硬件正确性。
 
-**不做**：完整 vCPU/VM 生命周期（除非范围变更）、迁移、脏页追踪策略、IOMMU、
-大页共享/COW 的完整语义、guest 设备模拟；这些可在最终验收后另开阶段。
+**不做**：VMM/vCPU/VM 生命周期、迁移、脏页追踪策略、IOMMU、大页共享/COW 的
+完整语义、guest 设备模拟；这些不属于内存抽象模块，可在以后另开阶段。
 
 ### 加餐（不占主线阶段）
 
@@ -468,6 +469,8 @@ VMM 可以把 guest 物理内存和二级翻译交给 `km`，而不用把页表�
   虚拟化。已记录在 ADR 0002，新增
   [内存虚拟化设计](docs/memory-virtualization.md)；页大小改为可配置
   （`KM_CONFIG_PAGE_SHIFT`），并加入 `make check-core-independence`。
+- **2026-12-17 范围确认**：模块只做内存抽象，不做 VMM/vCPU/VM-exit/设备模拟；
+  阶段 8 只提供内存虚拟化的内存侧能力。
 - **阶段 1（底座 v0）**：
   - x86_64 Multiboot1 启动、恒等映射、串口、IDT 异常、Multiboot 内存地图；
   - boot info/mmap/cmdline/内核映像的保留候选；64 KiB 静态元数据 arena；
@@ -483,8 +486,9 @@ VMM 可以把 guest 物理内存和二级翻译交给 `km`，而不用把页表�
 1. 你审查底座代码，至少回答知识地图 checkpoint 的前 8 题；有分歧先讨论。
 2. AI 给出阶段 2 的公共契约与测试骨架（内存地图/保留区/bitmap PMM）。
 3. 你审契约后实现阶段 2 核心。
-4. 阶段 6 开始前确认页表后端边界；阶段 8 开始前确认内存虚拟化范围、后端位置
-   和真实验证架构（见 [内存虚拟化](docs/memory-virtualization.md) §7）。
+4. 阶段 6 开始前确认页表后端边界；阶段 8 开始前确认后端位置、真实后端和验证
+   架构（范围已确认：只做内存抽象，不做 VMM；见
+   [内存虚拟化](docs/memory-virtualization.md) §7）。
 
 ## 10. 参考资料
 
