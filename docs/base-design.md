@@ -104,8 +104,10 @@ flag，退回到 `mem_upper` 构造 `[1 MiB, 1 MiB + mem_upper KiB)` 的简单�
 后续阶段加入：
 
 - 页表根、映射/撤销、TLB flush：阶段 6；
-- 并发/锁/IRQ/per-CPU 不进入 km 发布面：阶段 5 由 kt-demo 宿主用 kt 锁
-  外部串行化 km 调用；km 仍只依赖上面的内存 port。
+- 可选 `km_page_cache`：数据/批量策略在 km，宿主提供 cache/provider 锁和
+  CPU 映射；不增加 host port；
+- 并发/锁/IRQ/per-CPU 实现不进入 km 发布面：阶段 5 由 kt-demo 宿主用 kt
+  锁和 per-CPU 状态接入；km 仍只依赖上面的内存 port。
 
 约束：
 

@@ -5,8 +5,9 @@
 > `docs/avatar-next-mm-reading.md`。**当前代码和测试优先于旧文档。**
 >
 > **当前进度：阶段 0–4、6a/6b/6c 已完成；阶段 5 进行中：km 无锁 + STB 单头
->发布，kt-demo x86 上 PMM 已做 per-CPU 页缓存/远端释放/缓存边界，4/8 CPU
->通过；buddy/slab、页表并发和 TLB 仍待做。**
+>（0.2.0），新增可选 `km_page_cache`；kt-demo x86 上 PMM 的 per-CPU 页缓存、
+>远端释放、缓存边界和 OOM 回收已在 4/8 CPU 通过；buddy/slab、页表并发和
+>TLB 仍待做。**
 > **最终目标：阶段 8 内存虚拟化（架构无关的 stage-2/EPT/G-stage 内存侧支持）。**
 >
 > 已确认的方向：模块名 `km`；**架构无关**；**只做内存抽象，不做 VMM/vCPU**；
@@ -272,17 +273,19 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 
 ### 阶段 5：并发与 per-CPU
 
-**当前方案（kt 集成版）**：km 无锁、纯内存；kt 提供 SMP/锁/抢占/per-CPU；
-集成宿主在 `task_lab_demo/kt-demo`（不在 kt 源仓库里改 km）。
+**当前方案（kt 集成版）**：km 无锁、纯内存；0.2.0 增加可选
+`km_page_cache`（调用者同步、provider 后端、无 CPU/锁 port）；kt 提供
+SMP/锁/抢占/per-CPU；集成宿主在 `task_lab_demo/kt-demo`（不在 kt 源仓库里改 km）。
 
 - **5-kt-1**：撤回 km 内 CPU 锁/IRQ/per-CPU 原语；STB 单头发布与独立检查；
   kt-demo 集成和 km 烟测。**已完成**。
-- **5-kt-2**：kt 宿主下的 SMP 压力。PMM 的 per-CPU 页缓存、远端释放、
-  缓存空/满边界已经在 4/8 CPU 完成；buddy、slab 待做。
+- **5-kt-2**：kt 宿主下的 SMP 压力。PMM 的 per-CPU 页缓存已提升为
+  `km_page_cache` API，远端释放、缓存空/满边界和 OOM 回收在 4/8 CPU 完成；
+  buddy、slab 待做。
 - **5-kt-3**：删除中央锁的负向验证。
 - **5-kt-4**：页表 map/unmap/range 的 kt 侧锁与销毁/失效路径。
-- **5-kt-5**：per-CPU slab 缓存/统计/回灌，或决定是否把 PMM 页缓存提升为
-  km 可选 API（当前只在 demo 集成层）。
+- **5-kt-5**：per-CPU slab 对象缓存/统计/回灌；PMM 页缓存已提升为
+  `km_page_cache` API（完成）。
 - **5-kt-6**：per-CPU TLB 批次和跨 CPU shootdown 的 kt 集成。
 
 **验收**：
@@ -537,14 +540,19 @@ PMM per-CPU 页缓存 4/8 CPU 通过）；真实页表激活/TLB shootdown、vma
 - **阶段 5（并发集成，进行中）**：
   - 5a-1 的 CPU spinlock/IRQ/per-CPU 实现从 km 发布面撤回；km 保持无锁；
   - STB 单头发布：`make single-header` / `make check-single-header`；
-  - `task_lab_demo/kt-demo`：PMM 已从每次全局锁改为 per-CPU 页缓存，
-    4/8 CPU、远端释放和缓存空/满边界通过；4 CPU 下 592 次本地 alloc/free
-    只有 25 次进入中央锁；
-  - buddy/slab、页表并发、TLB shootdown、per-CPU slab 缓存待做；
+  - `task_lab_demo/kt-demo`：PMM 使用 `km_page_cache` 和 kt 外部锁；
+    快路径只锁本 CPU cache，慢路径统一 central -> cache；4/8 CPU、远端释放、
+    缓存空/满和 OOM 回收通过；4 CPU 下 592 次本地 alloc/free 只有 25 次
+    进入中央锁；
+  - buddy/slab、去锁负向验证、页表并发、TLB shootdown、per-CPU slab 缓存
+    待做；
   - 文档见 [阶段 5 契约](docs/stage5-contract.md)、
+    [页缓存契约](docs/page-cache-contract.md)、
     [STB/集成日志](docs/stage-logs/stage5-kt-stb-release.md)、
-    [per-CPU 页缓存日志](docs/stage-logs/stage5-percpu-cache.md) 和
-    [ADR 0009](docs/adr/0009-km-stb-kt-integration.md)。
+    [per-CPU 缓存原型日志](docs/stage-logs/stage5-percpu-cache.md)、
+    [page-cache API 日志](docs/stage-logs/stage5-page-cache-api.md)、
+    [ADR 0009](docs/adr/0009-km-stb-kt-integration.md) 和
+    [ADR 0010](docs/adr/0010-explicit-page-cache-layer.md)。
 - **阶段 6a（页表几何/page walk）**：
   - 架构无关 geometry：运行时级数、每级索引 shift/bits、根表 bytes/align；
   - 只读 walk：ABSENT/TABLE/LEAF 分类、规范化权限位、canonical VA 校验；
@@ -585,7 +593,8 @@ PMM per-CPU 页缓存 4/8 CPU 通过）；真实页表激活/TLB shootdown、vma
 
 1. 学习者审查阶段 2–4 与 6a/6b/6c 实现（范围事务、根表生命周期、1G 拆分、
    页表后端和测试）；
-2. AI 编写阶段 5 并发/per-CPU 和 TLB 失效批次，随后做真实 x86_64 激活；
+2. 学习者在 demo 审查 `km_page_cache` 的慢路径锁序和 OOM 回收；之后继续
+   buddy/slab、去锁负向验证、页表并发和 TLB 失效批次，再做真实 x86_64 激活；
 3. format pack 可作为独立低风险批次补 x86 LA57、RISC-V Sv48/Sv57，再按目标
    决定 AArch64 16K/64K；
 4. 阶段 8 开始前确认 x86 EPT、AArch64 stage-2 等二级后端和真实验证架构。
@@ -602,6 +611,7 @@ PMM per-CPU 页缓存 4/8 CPU 通过）；真实页表激活/TLB shootdown、vma
 - [页表页/map/unmap ADR](docs/adr/0006-page-table-page-ops-map-split.md)
 - [范围/根表生命周期 ADR](docs/adr/0007-range-map-unmap-root-lifecycle.md)
 - [STB/kt-demo 集成 ADR](docs/adr/0009-km-stb-kt-integration.md)
+- [显式 page cache ADR](docs/adr/0010-explicit-page-cache-layer.md)
 - [内存虚拟化设计与知识地图](docs/memory-virtualization.md)
 - [底座设计提案](docs/base-design.md)
 - [阶段 2 契约](docs/stage2-contract.md)
@@ -618,7 +628,9 @@ PMM per-CPU 页缓存 4/8 CPU 通过）；真实页表激活/TLB shootdown、vma
 - [阶段 6c 日志](docs/stage-logs/stage6c-range-root.md)
 - [阶段 5 契约](docs/stage5-contract.md)
 - [阶段 5 STB/集成日志](docs/stage-logs/stage5-kt-stb-release.md)
-- [阶段 5 per-CPU 页缓存日志](docs/stage-logs/stage5-percpu-cache.md)
+- [阶段 5 per-CPU 页缓存原型日志](docs/stage-logs/stage5-percpu-cache.md)
+- [页缓存契约](docs/page-cache-contract.md)
+- [阶段 5 page-cache API 日志](docs/stage-logs/stage5-page-cache-api.md)
 - avatar-next 本地源码（相对路径 `../avatar-next/`）：
   - `include/mm/pmm.h`、`kernel/mm/pmm.c`
   - `include/mm/kmalloc.h`、`kernel/mm/kmalloc.c`

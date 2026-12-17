@@ -6,6 +6,10 @@
   [阶段 5 契约](../stage5-contract.md)、
   [上一轮日志](stage5-kt-stb-release.md)、
   [ADR 0009](../adr/0009-km-stb-kt-integration.md)
+- 后续：集成层的 per-CPU cache 已按
+  [ADR 0010](../adr/0010-explicit-page-cache-layer.md) 提升为 km 的
+  `km_page_cache` API，demo 慢路径改为 central -> cache 并增加 OOM 回收；
+  见 [page-cache API 日志](stage5-page-cache-api.md)。
 
 ## 1. 用户输入
 

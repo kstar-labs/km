@@ -590,9 +590,10 @@ task-lab 已经学过的经验可以直接迁移：
 
 mem-lab 在阶段 2–4 明确单核，阶段 5 才引入这一整块；这是一次引入一种复杂度的
 安排，不是遗忘并发。当前采用的方式是：**km 保持无锁、纯内存**，阶段 5 的
-SMP/per-CPU/TLB 验证放在 `task_lab_demo/kt-demo` 中；PMM 在集成层使用 kt
-做 per-CPU 页缓存，中央 PMM 仍由外部单锁串行化。回写顺序是 demo 复现/验证 →
-mem-lab/km 或 kt 修复 → 重新发布 STB 单头。
+SMP/per-CPU/TLB 验证放在 `task_lab_demo/kt-demo` 中。PMM 使用 km 的可选
+`km_page_cache` + `km_page_provider`；宿主负责 CPU 映射、锁和 OOM 回收，
+慢路径锁序固定为 central -> cache。回写顺序是 demo 复现/验证 → mem-lab/km
+或 kt 修复 → 重新发布 STB 单头。
 
 ## 8. 失败模式清单
 

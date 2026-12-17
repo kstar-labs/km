@@ -11,6 +11,9 @@ stage-2/EPT/NPT/G-stage 提供内存侧支持。**模块只做内存抽象，不
 
 ## 当前状态（2026-12-17）
 
+当前模块版本 `km` **0.2.0**；`km-0.1.0` 是首个 STB 发布，0.2.0 增加了可选的
+`km_page_cache` 层。
+
 - 阶段 0（知识地图、学习路线、avatar-next 阅读指南、独立模块 ADR）已完成。
 - 阶段 1（独立实验底座 v0）已完成并通过自测：
   - x86_64 Multiboot1 启动、长模式、0..1 GiB 恒等映射；
@@ -63,16 +66,19 @@ stage-2/EPT/NPT/G-stage 提供内存侧支持。**模块只做内存抽象，不
   和 [ADR 0007](docs/adr/0007-range-map-unmap-root-lifecycle.md)。
 - **阶段 5（并发集成）进行中**：旧的 5a-1 CPU spinlock/IRQ/per-CPU 原型已从
   km 发布面撤回，km 保持纯内存、无锁；新增 STB 单头发布
-  `make single-header` / `make check-single-header`。集成在
-  `task_lab_demo/kt-demo`（x86_64）进行：PMM 已改为 per-CPU 页缓存
-  （本地 cache 32 页、批量 refill 16 页），热路径只锁本 CPU；4 CPU 下 592 次
-  alloc/free 只有 25 次进入中央锁，8 CPU 通过；远端释放、缓存空/满边界也已
-  覆盖。中央 km PMM 仍由外部单锁串行化；buddy/slab、去锁负向验证、页表并发、
-  TLB 和 per-CPU slab 缓存仍待做。决策/流程见
+  `make single-header` / `make check-single-header`。0.2.0 新增可选
+  `km_page_cache`（调用者同步、无 CPU/lock port、使用 km_page_provider）。
+  集成在 `task_lab_demo/kt-demo`（x86_64）进行：PMM 使用 per-CPU 页缓存，
+  慢路径锁序为 central -> cache；4/8 CPU 的远端释放、缓存边界和 OOM 回收
+  均通过。中央 km PMM 仍由宿主单锁串行化；buddy/slab、去锁负向验证、
+  页表并发、TLB 和 per-CPU slab 缓存仍待做。决策/流程见
   [ADR 0009](docs/adr/0009-km-stb-kt-integration.md)、
+  [ADR 0010](docs/adr/0010-explicit-page-cache-layer.md)、
+  [页缓存契约](docs/page-cache-contract.md)、
   [阶段 5 契约](docs/stage5-contract.md)、
-  [STB/集成日志](docs/stage-logs/stage5-kt-stb-release.md) 和
-  [per-CPU 页缓存日志](docs/stage-logs/stage5-percpu-cache.md)。
+  [STB/集成日志](docs/stage-logs/stage5-kt-stb-release.md)、
+  [per-CPU cache 原型日志](docs/stage-logs/stage5-percpu-cache.md) 和
+  [page-cache API 日志](docs/stage-logs/stage5-page-cache-api.md)。
 - 下一步：阶段 5 余下的 buddy/slab SMP 压力、页表并发和 TLB 集成；之后是
   真实页表激活、vmalloc/VA 和高层缺页/COW；format pack（x86 LA57、
   RISC-V Sv48/Sv57）可并行。
@@ -100,6 +106,7 @@ make test-pmm         # 阶段 2：15 项内存地图 + bitmap PMM 测试
 make test-buddy       # 阶段 3：13 项 order buddy 测试
 make test-slab        # 阶段 4：12 项 slab/kmalloc 测试
 make test-pgtable     # 阶段 6a/6b/6c：15 项页表 walk/map/unmap/范围/根表测试
+make test-page-cache  # 可选 km_page_cache 层：5 项测试
 make single-header    # 生成 STB 单头 build/single-header/km.h
 make check-single-header  # 单头独立编译/链接检查
 make check-core-independence  # 只做核心 include 边界检查
@@ -131,8 +138,8 @@ mem-lab: PASS
 
 阶段 2/3/4 分别由 `make test-pmm`（15 项）、`make test-buddy`（13 项）和
 `make test-slab`（12 项）验证，阶段 6a/6b/6c 由 `make test-pgtable`（15 项）
-验证，均全部 `[PASS]`；`make test-all` 会先做核心边界检查和单头检查，再串行
-跑全部目标。
+验证；可选 `km_page_cache` 由 `make test-page-cache`（5 项）验证，均全部
+`[PASS]`；`make test-all` 会先做核心边界检查和单头检查，再串行跑全部目标。
 
 ## STB 单头发布与 kt 集成
 
@@ -141,17 +148,19 @@ make single-header        # 生成 build/single-header/km.h
 make check-single-header  # 最小 host stub + -nostdinc 独立编译/链接
 ```
 
-- 单头包含 `include/km` 的公共头（含六种页表格式声明和 host port）以及
-  `kernel/` + `backends/` 全部源文件；
+- 单头包含 17 个公共头（含 host port、page cache 和六种页表格式声明）、1 个内部头、
+  `kernel/` 与 `backends/` 的全部 11 个源文件；
 - 在恰好一个 C 翻译单元中 `#define KM_IMPLEMENTATION` 后包含 `km.h`，其它
   翻译单元只包含 `km.h`；
 - 跨源同名 file-local static 函数由生成器在单 TU 内用私有宏重命名，源文件
   模块化构建不受影响；
 - km 仍只依赖四个内存 host port：`km_host_panic`、`km_host_log`、
   `km_host_phys_to_virt`、`km_host_virt_to_phys`；不包含 CPU 锁/IRQ/scheduler；
+- `km_page_cache` 是显式、调用者同步的页缓存：快路径只要求 cache lock，慢路径
+  `refill/drain` 要求 cache + provider 锁；慢路径统一 **central -> cache**；
 - 实际使用示例在
-  [`task_lab_demo/kt-demo`](../task_lab_demo/kt-demo/README.md)：4 CPU 任务用
-  per-CPU 页缓存；局部 cache 之外只有 refill/drain 才进入中央 PMM 锁；
+  [`task_lab_demo/kt-demo`](../task_lab_demo/kt-demo/README.md)：4/8 CPU 任务用
+  per-CPU 页缓存，包含远端释放、满/空 cache 和 OOM 回收；
 - 迭代流程：mem-lab 修改 → `make single-header`/`check-single-header` → 覆盖
   demo 的 `host/include/km.h` → demo 跑通 → 再提交/发布。更详细流程见
   [阶段 5 契约](docs/stage5-contract.md)。
@@ -174,11 +183,13 @@ docs/
   adr/0006-page-table-page-ops-map-split.md
   adr/0007-range-map-unmap-root-lifecycle.md
   adr/0009-km-stb-kt-integration.md
+  adr/0010-explicit-page-cache-layer.md
+  page-cache-contract.md  可选 km_page_cache 的 API/锁序/统计/测试
   stage-logs/             阶段记录
-include/km/               模块公共头（types/config/page/status/memmap/pmm/buddy/page_provider/slab/pgtable/version/host）
+include/km/               模块公共头（types/config/page/status/memmap/pmm/buddy/page_provider/page_cache/slab/pgtable/version/host）
 include/km/backends/      六个页表格式声明（x86_64/aarch64/riscv64）
 tools/                    单头生成工具（amalgamate.py）
-kernel/                   模块核心（memmap、PMM、buddy、page_provider、slab、pgtable walk/map/unmap）
+kernel/                   模块核心（memmap、PMM、buddy、page_provider、page_cache、slab、pgtable walk/map/unmap）
 backends/                 架构页表格式实现（纯格式，不含 CPU 指令）
 arch/x86_64/              实验底座：boot、异常、IDT、链接脚本
 host/                     实验底座：kernel_main、串口、内存地图、port 实现
@@ -251,7 +262,13 @@ tests/                    测试入口、测试协议与 QEMU harness
 27. [`docs/stage-logs/stage5-kt-stb-release.md`](docs/stage-logs/stage5-kt-stb-release.md)：
     阶段 5a-1 撤回、STB 发布和初始 kt-demo PMM 压测日志。
 28. [`docs/stage-logs/stage5-percpu-cache.md`](docs/stage-logs/stage5-percpu-cache.md)：
-    demo per-CPU 页缓存、远端释放、缓存边界和 4/8 CPU 验证日志。
+    demo 集成层 per-CPU 页缓存、远端释放、缓存边界和 4/8 CPU 验证日志。
+29. [`docs/adr/0010-explicit-page-cache-layer.md`](docs/adr/0010-explicit-page-cache-layer.md)：
+    显式、调用者同步的 `km_page_cache`、central -> cache 锁序和宿主 OOM 回收的决策。
+30. [`docs/page-cache-contract.md`](docs/page-cache-contract.md)：`km_page_cache`
+    的 API、锁序契约、统计口径、OOM 宿主职责和测试。
+31. [`docs/stage-logs/stage5-page-cache-api.md`](docs/stage-logs/stage5-page-cache-api.md)：
+    page-cache API 实现、demo 接入、OOM 测试和 1/4/8 CPU 日志。
 
 ## 参考
 

@@ -5,6 +5,8 @@
 - 关联：[阶段 5 契约](../stage5-contract.md)、
   [阶段 5 日志](../stage-logs/stage5-kt-stb-release.md)、
   [kt-demo](../../../task_lab_demo/kt-demo/README.md)
+- 后续：[ADR 0010](0010-explicit-page-cache-layer.md) 把集成层的 per-CPU 页
+  缓存提升为 km 的显式 `km_page_cache` API；本文保留 STB/宿主边界的决策。
 
 ## 背景
 

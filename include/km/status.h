@@ -21,7 +21,9 @@ typedef enum {
     KM_ERR_RESERVED = 6,      /* 试图释放保留页 */
     KM_ERR_NOT_ALLOCATED = 7, /* 释放未分配的页（包含重复释放） */
     KM_ERR_BUSY = 8,          /* 运行时 reserve 覆盖了已分配页 */
-    KM_ERR_UNIMPLEMENTED = 9  /* 阶段 2 桩；实现后不应返回 */
+    KM_ERR_UNIMPLEMENTED = 9, /* 阶段 2 桩；实现后不应返回 */
+    KM_ERR_EMPTY = 10,        /* 本地缓存为空（正常 fast-path miss） */
+    KM_ERR_FULL = 11          /* 本地缓存已满（正常 fast-path miss） */
 } km_status_t;
 
 #endif /* KM_STATUS_H */
