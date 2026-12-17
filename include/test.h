@@ -36,6 +36,9 @@ void buddy_tests_run(void);
 /* 阶段 4：slab/kmalloc 自测。 */
 void slab_tests_run(void);
 
+/* 阶段 6a：页表几何与 page walk 自测。 */
+void pgtable_tests_run(void);
+
 #define TEST_CHECK(cond, message)             \
     do {                                      \
         if (!(cond)) {                        \

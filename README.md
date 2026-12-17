@@ -40,7 +40,16 @@ stage-2/EPT/NPT/G-stage 提供内存侧支持。**模块只做内存抽象，不
   契约/实现/限制见 [docs/stage4-contract.md](docs/stage4-contract.md)、
   [docs/stage-logs/stage4-slab.md](docs/stage-logs/stage4-slab.md) 和
   [ADR 0004](docs/adr/0004-slab-page-provider-choice.md)。
-- 下一步是阶段 5（并发与 per-CPU）；页表/内存虚拟化尚未实现。
+- **阶段 6a（页表几何 + page walk）已完成**：架构无关的页表 geometry、
+  运行时级数、PTE `ABSENT/TABLE/LEAF` 分类、只读 walk；新增 x86_64 4-level、
+  AArch64 4K 4-level、RISC-V Sv39、RISC-V Sv39x4 G-stage 四个格式后端
+  （Sv39x4 根表 16 KiB/2048 项）。6 项 `pgtable.*` 测试通过，`test-pgtable`
+  已纳入 `test-all`。契约/实现/限制见
+  [docs/stage6a-contract.md](docs/stage6a-contract.md)、
+  [docs/stage-logs/stage6a-pagewalk.md](docs/stage-logs/stage6a-pagewalk.md)
+  和 [ADR 0005](docs/adr/0005-page-table-geometry-backends.md)。
+- 下一步：阶段 6b（表页分配 / map / unmap / TLB）；阶段 5 的并发与 per-CPU
+  仍待实现（本轮按用户要求先做虚拟内存页表基础）。
 - 架构无关约束已记录在 [ADR 0002](docs/adr/0002-arch-independent-memory-virtualization.md)；
   页大小和 buddy max order 可配置（`KM_CONFIG_PAGE_SHIFT`、
   `KM_CONFIG_BUDDY_MAX_ORDER`），并加入核心 include 边界检查。
@@ -60,10 +69,11 @@ make test             # 正常路径：Multiboot mmap
 make test-fallback    # 强制 mem_upper 回退地图
 make test-negative    # 故意失败，验证失败路径与 harness
 make test-exception   # 触发 #UD，验证异常现场和 panic
-make test-all         # 先检查核心边界，再运行底座、PMM、buddy、slab 全部测试
+make test-all         # 先检查核心边界，再运行底座、PMM、buddy、slab、pgtable 全部测试
 make test-pmm         # 阶段 2：15 项内存地图 + bitmap PMM 测试
 make test-buddy       # 阶段 3：13 项 order buddy 测试
 make test-slab        # 阶段 4：12 项 slab/kmalloc 测试
+make test-pgtable     # 阶段 6a：6 项页表几何/page walk 测试
 make check-core-independence  # 只做核心 include 边界检查
 make clean
 ```
@@ -92,8 +102,8 @@ mem-lab: PASS
 ```
 
 阶段 2/3/4 分别由 `make test-pmm`（15 项）、`make test-buddy`（13 项）和
-`make test-slab`（12 项）验证，均全部 `[PASS]`；`make test-all` 会先做核心
-边界检查，再串行跑底座、负向/回退/异常、PMM、buddy 和 slab 全部目标。
+`make test-slab`（12 项）验证，阶段 6a 由 `make test-pgtable`（6 项）验证，
+均全部 `[PASS]`；`make test-all` 会先做核心边界检查，再串行跑全部目标。
 
 ## 目录
 
@@ -109,9 +119,12 @@ docs/
   adr/0002-arch-independent-memory-virtualization.md
   adr/0003-buddy-order-allocator.md
   adr/0004-slab-page-provider-choice.md
+  adr/0005-page-table-geometry-backends.md
   stage-logs/             阶段记录
-include/km/               模块公共头（types/config/page/status/memmap/pmm/buddy/page_provider/slab/version/host）
-kernel/                   模块核心（memmap、bitmap PMM、buddy、page_provider、slab）
+include/km/               模块公共头（types/config/page/status/memmap/pmm/buddy/page_provider/slab/pgtable/version/host）
+include/km/backends/      可选的架构页表格式声明（x86_64/aarch64/riscv64）
+kernel/                   模块核心（memmap、PMM、buddy、page_provider、slab、pgtable walk）
+backends/                 架构页表格式实现（纯格式，不含 CPU 指令）
 arch/x86_64/              实验底座：boot、异常、IDT、链接脚本
 host/                     实验底座：kernel_main、串口、内存地图、port 实现
 lib/                      底座自有最小字符串函数
@@ -158,6 +171,12 @@ tests/                    测试入口、测试协议与 QEMU harness
     class、指针校验、页后端选择、测试矩阵和限制。
 15. [`docs/stage-logs/stage4-slab.md`](docs/stage-logs/stage4-slab.md)：阶段 4
     的实现、测试、设计决定和下一步。
+16. [`docs/adr/0005-page-table-geometry-backends.md`](docs/adr/0005-page-table-geometry-backends.md)：
+    级数参数化、PTE 后端和架构格式目录的决策。
+17. [`docs/stage6a-contract.md`](docs/stage6a-contract.md)：阶段 6a 的几何、
+    PTE codec、walk API、四种格式和后端边界。
+18. [`docs/stage-logs/stage6a-pagewalk.md`](docs/stage-logs/stage6a-pagewalk.md)：
+    阶段 6a 的实现、测试、限制和下一步。
 
 ## 参考
 

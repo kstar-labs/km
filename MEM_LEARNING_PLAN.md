@@ -4,8 +4,8 @@
 > `docs/knowledge-map.md`；需要对照 Avatar 代码时读
 > `docs/avatar-next-mm-reading.md`。**当前代码和测试优先于旧文档。**
 >
-> **当前进度：阶段 0、1、2、3、4 已完成（阶段 2/3/4 的测试分别通过）；下一步
-> 阶段 5。**
+> **当前进度：阶段 0–4 已完成；阶段 6a（页表几何/page walk）已完成；阶段 5
+>（并发/per-CPU）仍待做。下一步阶段 6b（表页分配/map/unmap/TLB）。**
 > **最终目标：阶段 8 内存虚拟化（架构无关的 stage-2/EPT/G-stage 内存侧支持）。**
 >
 > 已确认的方向：mem-lab 独立于 task-lab/kt；实验底座自建；模块名 `km`；模块
@@ -315,6 +315,12 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 **不做**：用户进程/VMA/缺页/COW、swap、mmap 文件映射（只在知识地图和可选阶段）；
 内存虚拟化二级译（阶段 8）。
 
+**状态（6a）**：用户要求先做虚拟内存，已完成页表几何、PTE codec 和只读
+page walk；四种格式 x86_64 4-level、AArch64 4K、RISC-V Sv39/Sv39x4。
+6 项测试通过。map/unmap、表页分配、TLB、vmalloc 及阶段 5 并发仍待做；见
+`docs/stage6a-contract.md`、`docs/stage-logs/stage6a-pagewalk.md` 和
+`docs/adr/0005-page-table-geometry-backends.md`。
+
 ### 阶段 7（可选，后续项目）：页生命周期与用户地址空间
 
 **目标**：理解引用计数、共享、COW、VMA 和缺页处理。它需要用户态、任务/异常
@@ -518,6 +524,17 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
   - 文档见 [阶段 4 契约](docs/stage4-contract.md)、
     [阶段 4 日志](docs/stage-logs/stage4-slab.md) 和
     [ADR 0004](docs/adr/0004-slab-page-provider-choice.md)。
+- **阶段 6a（页表几何/page walk）**：
+  - 架构无关 geometry：运行时级数、每级索引 shift/bits、根表 bytes/align；
+  - 只读 walk：ABSENT/TABLE/LEAF 分类、规范化权限位、canonical VA 校验；
+  - 架构格式后端：x86_64 4-level、AArch64 4K、RISC-V Sv39、Sv39x4 G-stage；
+  - 核心不包含 PTE 位定义，格式实现在 `backends/`，声明在
+    `include/km/backends/`；
+  - 6 项 `pgtable.*` 测试通过（含 Sv39x4 16 KiB/2048 项根表）；`test-pgtable`
+    已纳入 `test-all`；
+  - 文档见 [阶段 6a 契约](docs/stage6a-contract.md)、
+    [阶段 6a 日志](docs/stage-logs/stage6a-pagewalk.md) 和
+    [ADR 0005](docs/adr/0005-page-table-geometry-backends.md)。
 - 用户补充要求（架构无关、内存虚拟化终极目标）已写入 ADR 0002；页大小可配置，
   内存虚拟化范围/阶段 8 设计见
   [内存虚拟化](docs/memory-virtualization.md)（范围已确认：只做内存抽象，
@@ -525,11 +542,10 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 
 **下一步**：
 
-1. 学习者审查阶段 2/3/4 实现（`kernel/memmap.c`、`kernel/pmm.c`、
-   `kernel/buddy.c`、`kernel/slab.c`、测试和阶段日志）；
-2. AI 编写阶段 5（并发与 per-CPU）的契约/测试并实现，学习者审查；
-3. 阶段 6 开始前确认页表后端边界；阶段 8 开始前确认后端位置、真实后端和验证
-   架构。
+1. 学习者审查阶段 2–4 与 6a 实现（页分配器、slab、page walk 和测试）；
+2. AI 编写阶段 6b：表页分配/清零/回滚、map/unmap、TLB 接口，以及真实 x86_64
+   激活验证；随后补阶段 5 的并发/per-CPU；
+3. 阶段 8 开始前确认 x86 EPT、AArch64 stage-2 等二级后端和真实验证架构。
 
 ## 10. 参考资料
 
@@ -539,6 +555,7 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 - [架构无关与内存虚拟化 ADR](docs/adr/0002-arch-independent-memory-virtualization.md)
 - [buddy order 分配器 ADR](docs/adr/0003-buddy-order-allocator.md)
 - [slab 页后端选择 ADR](docs/adr/0004-slab-page-provider-choice.md)
+- [页表几何/后端 ADR](docs/adr/0005-page-table-geometry-backends.md)
 - [内存虚拟化设计与知识地图](docs/memory-virtualization.md)
 - [底座设计提案](docs/base-design.md)
 - [阶段 2 契约](docs/stage2-contract.md)
@@ -547,6 +564,8 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 - [阶段 3 日志](docs/stage-logs/stage3-buddy.md)
 - [阶段 4 契约](docs/stage4-contract.md)
 - [阶段 4 日志](docs/stage-logs/stage4-slab.md)
+- [阶段 6a 契约](docs/stage6a-contract.md)
+- [阶段 6a 日志](docs/stage-logs/stage6a-pagewalk.md)
 - avatar-next 本地源码（相对路径 `../avatar-next/`）：
   - `include/mm/pmm.h`、`kernel/mm/pmm.c`
   - `include/mm/kmalloc.h`、`kernel/mm/kmalloc.c`

@@ -9,6 +9,7 @@
 #   make test-pmm       阶段 2：memmap + bitmap PMM 自测
 #   make test-buddy     阶段 3：order buddy 自测
 #   make test-slab      阶段 4：slab/kmalloc 自测
+#   make test-pgtable   阶段 6a：页表几何/page walk 自测
 #   make test-all       核心边界检查 + 全部测试目标
 #   make clean
 
@@ -60,11 +61,16 @@ C_SRCS := \
 	kernel/buddy.c \
 	kernel/page_provider.c \
 	kernel/slab.c \
+	kernel/pgtable.c \
+	backends/x86_64/pgtable.c \
+	backends/aarch64/pgtable.c \
+	backends/riscv64/pgtable.c \
 	tests/test_runner.c \
 	tests/base_tests.c \
 	tests/pmm_tests.c \
 	tests/buddy_tests.c \
-	tests/slab_tests.c
+	tests/slab_tests.c \
+	tests/pgtable_tests.c
 
 ASM_SRCS := arch/x86_64/boot.S arch/x86_64/exception.S
 
@@ -77,7 +83,7 @@ QEMU_BASE := -machine q35 -accel $(QEMU_ACCEL) -cpu $(QEMU_CPU) -smp 1 -m 256M \
              -display none -monitor none -no-reboot \
              -device isa-debug-exit,iobase=0xf4,iosize=0x04
 
-.PHONY: all kernel run test test-fallback test-negative test-exception test-pmm test-buddy test-slab test-all check-core-independence clean
+.PHONY: all kernel run test test-fallback test-negative test-exception test-pmm test-buddy test-slab test-pgtable test-all check-core-independence clean
 
 all: kernel
 
@@ -165,7 +171,7 @@ test-exception: $(KERNEL_BIN)
 		--forbid "mem-lab: PASS"
 
 check-core-independence:
-	@if grep -R -n -E '#include[[:space:]]+"(arch/|host/|kt/|boot\.h|console\.h|multiboot\.h|panic\.h|platform\.h|serial\.h|string\.h|trap\.h|arg\.h|test\.h)' kernel include/km; then \
+	@if grep -R -n -E '#include[[:space:]]+"(arch/|host/|kt/|km/backends/|boot\.h|console\.h|multiboot\.h|panic\.h|platform\.h|serial\.h|string\.h|trap\.h|arg\.h|test\.h)' kernel include/km; then \
 		echo "check-core-independence: forbidden architecture/base include"; exit 1; \
 	else echo "check-core-independence: OK"; fi
 
@@ -251,6 +257,26 @@ test-slab: check-core-independence $(KERNEL_BIN)
 		--forbid "[FAIL]" \
 		--forbid "PANIC:"
 
+# 阶段 6a：页表几何/三种架构 page walk 自测。
+test-pgtable: check-core-independence $(KERNEL_BIN)
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" --kernel "$(KERNEL_BIN)" \
+		--accel "$(QEMU_ACCEL)" --cpu "$(QEMU_CPU)" \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=pgtable" \
+		--log $(BUILD_DIR)/test-pgtable.log \
+		--expect "[mem-lab] x86_64 BSP reached C" \
+		--expect "boot: map source=multiboot-mmap" \
+		--expect "[PASS] pgtable.formats" \
+		--expect "[PASS] pgtable.x86_64" \
+		--expect "[PASS] pgtable.aarch64" \
+		--expect "[PASS] pgtable.riscv64-sv39" \
+		--expect "[PASS] pgtable.riscv64-sv39x4" \
+		--expect "[PASS] pgtable.invalid" \
+		--expect "mem-lab: PASS" \
+		--forbid "[FAIL]" \
+		--forbid "PANIC:"
+
 test-all: check-core-independence
 	@$(MAKE) --no-print-directory test
 	@$(MAKE) --no-print-directory test-fallback
@@ -259,6 +285,7 @@ test-all: check-core-independence
 	@$(MAKE) --no-print-directory test-pmm
 	@$(MAKE) --no-print-directory test-buddy
 	@$(MAKE) --no-print-directory test-slab
+	@$(MAKE) --no-print-directory test-pgtable
 
 -include $(DEPS)
 

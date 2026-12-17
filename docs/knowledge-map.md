@@ -395,6 +395,13 @@ Linux 的 KASAN/KFENCE/SLUB debug/redzone/poison 是这类问题的防护网，�
 - 权限在各级都要正确（比如用户页要求沿途 USER，否则用户访问 fault）；
 - 页表的物理页需要能被 CPU/内核访问，通常通过 direct map 访问其内容。
 
+> mem-lab 阶段 6a 的 page walk 采用几何驱动：`levels`/每级索引 shift/bits/
+> 根表 bytes+align 由后端提供；核心只理解 ABSENT/TABLE/LEAF。当前支持
+> x86_64 4-level、AArch64 4K 4-level、RISC-V Sv39 和 Sv39x4 G-stage；
+> Sv39x4 的根表是 16 KiB/2048 项、11-bit 根索引。见
+> [阶段 6a 契约](stage6a-contract.md) 和
+> [ADR 0005](adr/0005-page-table-geometry-backends.md)。
+
 avatar-next 提供了一个可读的 walk/map 实现：
 
 - `include/arch/x86_64/mmu.h`：PTE 位、索引宏、walk 辅助、TLB 操作；

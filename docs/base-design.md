@@ -205,10 +205,10 @@ mem-lab/
 - `lib/string.c`：最小内存/字符串函数；
 - `include/km/`：阶段 1 起提供 `types.h`、`config.h`、`page.h`、`version.h`、
   `host.h`、`km.h`，后续阶段增加了 `status.h`、`memmap.h`、`pmm.h`、`buddy.h`、
-  `page_provider.h`、`slab.h`；页大小由 `KM_CONFIG_PAGE_SHIFT` 配置（底座默认
-  4 KiB）；
+  `page_provider.h`、`slab.h`、`pgtable.h` 以及可选格式头
+  `backends/*.h`；页大小由 `KM_CONFIG_PAGE_SHIFT` 配置（底座默认 4 KiB）；
 - `kernel/`：阶段 1 只有 `version.c` 占位；后续阶段加入了 memmap、bitmap PMM、
-  buddy、page_provider 和 slab 实现；
+  buddy、page_provider、slab 和 page walk；架构格式实现在 `backends/`；
 - `tests/test_runner.c`、`tests/base_tests.c`、`tests/qemu_harness.py`：测试协议与
   QEMU harness；
 - `make check-core-independence`：核心不得 include 架构/底座/kt 私有头。

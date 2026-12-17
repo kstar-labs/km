@@ -24,6 +24,7 @@ KM_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     bool pmm_selftest;
     bool buddy_selftest;
     bool slab_selftest;
+    bool pgtable_selftest;
 
     console_init();
     console_write("\n");
@@ -39,6 +40,7 @@ KM_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     pmm_selftest = str_contains(cmdline, "selftest=pmm");
     buddy_selftest = str_contains(cmdline, "selftest=buddy");
     slab_selftest = str_contains(cmdline, "selftest=slab");
+    pgtable_selftest = str_contains(cmdline, "selftest=pgtable");
 
     if (str_contains(cmdline, "selftest=fatal-ud")) {
         console_write("selftest: triggering #UD\n");
@@ -46,7 +48,9 @@ KM_NORETURN void kernel_main(uint32_t magic, uint32_t info_phys)
     }
 
     test_runner_reset();
-    if (slab_selftest)
+    if (pgtable_selftest)
+        pgtable_tests_run();
+    else if (slab_selftest)
         slab_tests_run();
     else if (buddy_selftest)
         buddy_tests_run();
