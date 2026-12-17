@@ -8,6 +8,7 @@
 #   make test-exception 触发 #UD，验证异常现场和 panic
 #   make test-pmm       阶段 2：memmap + bitmap PMM 自测
 #   make test-buddy     阶段 3：order buddy 自测
+#   make test-slab      阶段 4：slab/kmalloc 自测
 #   make test-all       核心边界检查 + 全部测试目标
 #   make clean
 
@@ -57,10 +58,13 @@ C_SRCS := \
 	kernel/memmap.c \
 	kernel/pmm.c \
 	kernel/buddy.c \
+	kernel/page_provider.c \
+	kernel/slab.c \
 	tests/test_runner.c \
 	tests/base_tests.c \
 	tests/pmm_tests.c \
-	tests/buddy_tests.c
+	tests/buddy_tests.c \
+	tests/slab_tests.c
 
 ASM_SRCS := arch/x86_64/boot.S arch/x86_64/exception.S
 
@@ -73,7 +77,7 @@ QEMU_BASE := -machine q35 -accel $(QEMU_ACCEL) -cpu $(QEMU_CPU) -smp 1 -m 256M \
              -display none -monitor none -no-reboot \
              -device isa-debug-exit,iobase=0xf4,iosize=0x04
 
-.PHONY: all kernel run test test-fallback test-negative test-exception test-pmm test-buddy test-all check-core-independence clean
+.PHONY: all kernel run test test-fallback test-negative test-exception test-pmm test-buddy test-slab test-all check-core-independence clean
 
 all: kernel
 
@@ -221,6 +225,32 @@ test-buddy: check-core-independence $(KERNEL_BIN)
 		--forbid "[FAIL]" \
 		--forbid "PANIC:"
 
+# 阶段 4：slab/kmalloc 自测。
+test-slab: check-core-independence $(KERNEL_BIN)
+	python3 tests/qemu_harness.py \
+		--qemu "$(QEMU)" --kernel "$(KERNEL_BIN)" \
+		--accel "$(QEMU_ACCEL)" --cpu "$(QEMU_CPU)" \
+		--timeout $(TEST_TIMEOUT) \
+		--append "selftest=slab" \
+		--log $(BUILD_DIR)/test-slab.log \
+		--expect "[mem-lab] x86_64 BSP reached C" \
+		--expect "boot: map source=multiboot-mmap" \
+		--expect "[PASS] slab.metadata-size" \
+		--expect "[PASS] slab.init-errors" \
+		--expect "[PASS] slab.classes" \
+		--expect "[PASS] slab.empty-return" \
+		--expect "[PASS] slab.reuse" \
+		--expect "[PASS] slab.slab-capacity" \
+		--expect "[PASS] slab.free-errors" \
+		--expect "[PASS] slab.large" \
+		--expect "[PASS] slab.large-capacity" \
+		--expect "[PASS] slab.provider-pmm" \
+		--expect "[PASS] slab.oom" \
+		--expect "[PASS] slab.stress" \
+		--expect "mem-lab: PASS" \
+		--forbid "[FAIL]" \
+		--forbid "PANIC:"
+
 test-all: check-core-independence
 	@$(MAKE) --no-print-directory test
 	@$(MAKE) --no-print-directory test-fallback
@@ -228,6 +258,7 @@ test-all: check-core-independence
 	@$(MAKE) --no-print-directory test-exception
 	@$(MAKE) --no-print-directory test-pmm
 	@$(MAKE) --no-print-directory test-buddy
+	@$(MAKE) --no-print-directory test-slab
 
 -include $(DEPS)
 

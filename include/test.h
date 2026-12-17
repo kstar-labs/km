@@ -33,6 +33,9 @@ void pmm_tests_run(void);
 /* 阶段 3：order 化 buddy 物理页分配器自测。 */
 void buddy_tests_run(void);
 
+/* 阶段 4：slab/kmalloc 自测。 */
+void slab_tests_run(void);
+
 #define TEST_CHECK(cond, message)             \
     do {                                      \
         if (!(cond)) {                        \

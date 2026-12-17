@@ -203,9 +203,12 @@ mem-lab/
 - `host/console.c`、`serial.c`、`panic.c`、`platform.c`、`km_host.c`：
   串口输出、panic/退出、宿主 port 实现；
 - `lib/string.c`：最小内存/字符串函数；
-- `include/km/`：`types.h`、`config.h`、`page.h`、`version.h`、`host.h`、`km.h`；
-  页大小由 `KM_CONFIG_PAGE_SHIFT` 配置（底座默认 4 KiB）；
-- `kernel/version.c`：当前唯一核心占位（证明公共头+核心可独立参与构建）；
+- `include/km/`：阶段 1 起提供 `types.h`、`config.h`、`page.h`、`version.h`、
+  `host.h`、`km.h`，后续阶段增加了 `status.h`、`memmap.h`、`pmm.h`、`buddy.h`、
+  `page_provider.h`、`slab.h`；页大小由 `KM_CONFIG_PAGE_SHIFT` 配置（底座默认
+  4 KiB）；
+- `kernel/`：阶段 1 只有 `version.c` 占位；后续阶段加入了 memmap、bitmap PMM、
+  buddy、page_provider 和 slab 实现；
 - `tests/test_runner.c`、`tests/base_tests.c`、`tests/qemu_harness.py`：测试协议与
   QEMU harness；
 - `make check-core-independence`：核心不得 include 架构/底座/kt 私有头。
@@ -227,7 +230,8 @@ mem-lab/
 - 恒等映射只覆盖 0..1 GiB；地图可能报告更高地址，v0 只打印、不管理；
   “managed 范围”由阶段 2 的 memmap 契约定义；
 - 保留候选可能重叠（例如 boot-info 与 boot-mmap 同页、cmdline 与 boot-loader-name
-  同页）；阶段 2 的 reserve 契约必须处理重叠；
+  同页）；阶段 2 的 reserve 契约必须处理重叠；阶段 4 还保留 PA 0（`null-page`），
+  避免 slab 通过 direct map 返回 NULL 对象地址；
 - v0 不支持 Multiboot 模块；检测到模块时显式 panic，不静默忽略；
 - console 在 v0 没有锁（无 SMP/外部中断）；阶段 5 重新定义串行化；
 - 底座暂无 release/portability 检查；核心 API 出现后补。

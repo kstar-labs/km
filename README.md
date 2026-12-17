@@ -32,7 +32,15 @@ stage-2/EPT/NPT/G-stage 提供内存侧支持。**模块只做内存抽象，不
   [docs/stage3-contract.md](docs/stage3-contract.md)、
   [docs/stage-logs/stage3-buddy.md](docs/stage-logs/stage3-buddy.md) 和
   [ADR 0003](docs/adr/0003-buddy-order-allocator.md)。
-- 下一步是阶段 4（slab）；页表/内存虚拟化尚未实现。
+- **阶段 4（已完成）**：可选对象层 `km_slab` 已实现，提供 `kmalloc` 风格的
+  `km_slab_alloc/free`；固定 size class 16..2048，空 slab 同步还页，大对象
+  order 回退，指针/立即 double free 检查，以及页后端 `km_page_provider`。
+  slab 可选 buddy 或 bitmap 作为页后端，用户仍可直接使用页层。12 项
+  `slab.*` 测试全部通过，`test-slab` 已纳入 `test-all`；底座保留 PA 0。
+  契约/实现/限制见 [docs/stage4-contract.md](docs/stage4-contract.md)、
+  [docs/stage-logs/stage4-slab.md](docs/stage-logs/stage4-slab.md) 和
+  [ADR 0004](docs/adr/0004-slab-page-provider-choice.md)。
+- 下一步是阶段 5（并发与 per-CPU）；页表/内存虚拟化尚未实现。
 - 架构无关约束已记录在 [ADR 0002](docs/adr/0002-arch-independent-memory-virtualization.md)；
   页大小和 buddy max order 可配置（`KM_CONFIG_PAGE_SHIFT`、
   `KM_CONFIG_BUDDY_MAX_ORDER`），并加入核心 include 边界检查。
@@ -52,9 +60,10 @@ make test             # 正常路径：Multiboot mmap
 make test-fallback    # 强制 mem_upper 回退地图
 make test-negative    # 故意失败，验证失败路径与 harness
 make test-exception   # 触发 #UD，验证异常现场和 panic
-make test-all         # 先检查核心边界，再运行底座、PMM、buddy 等全部测试
+make test-all         # 先检查核心边界，再运行底座、PMM、buddy、slab 全部测试
 make test-pmm         # 阶段 2：15 项内存地图 + bitmap PMM 测试
 make test-buddy       # 阶段 3：13 项 order buddy 测试
+make test-slab        # 阶段 4：12 项 slab/kmalloc 测试
 make check-core-independence  # 只做核心 include 边界检查
 make clean
 ```
@@ -82,9 +91,9 @@ mem-lab: tests passed=8 failed=0
 mem-lab: PASS
 ```
 
-阶段 2/3 分别由 `make test-pmm`（15 项）和 `make test-buddy`（13 项）验证，
-均全部 `[PASS]`；`make test-all` 会先做核心边界检查，再串行跑底座、负向/
-回退/异常、PMM 和 buddy 全部目标。
+阶段 2/3/4 分别由 `make test-pmm`（15 项）、`make test-buddy`（13 项）和
+`make test-slab`（12 项）验证，均全部 `[PASS]`；`make test-all` 会先做核心
+边界检查，再串行跑底座、负向/回退/异常、PMM、buddy 和 slab 全部目标。
 
 ## 目录
 
@@ -99,9 +108,10 @@ docs/
   adr/0001-standalone-module.md
   adr/0002-arch-independent-memory-virtualization.md
   adr/0003-buddy-order-allocator.md
+  adr/0004-slab-page-provider-choice.md
   stage-logs/             阶段记录
-include/km/               模块公共头（types/config/page/status/memmap/pmm/buddy/version/host）
-kernel/                   模块核心（memmap、bitmap PMM、buddy）
+include/km/               模块公共头（types/config/page/status/memmap/pmm/buddy/page_provider/slab/version/host）
+kernel/                   模块核心（memmap、bitmap PMM、buddy、page_provider、slab）
 arch/x86_64/              实验底座：boot、异常、IDT、链接脚本
 host/                     实验底座：kernel_main、串口、内存地图、port 实现
 lib/                      底座自有最小字符串函数
@@ -142,6 +152,12 @@ tests/                    测试入口、测试协议与 QEMU harness
     阶段 2 的对比、测试矩阵和当前限制。
 12. [`docs/stage-logs/stage3-buddy.md`](docs/stage-logs/stage3-buddy.md)：阶段 3
     的实现、测试、局限和下一步。
+13. [`docs/adr/0004-slab-page-provider-choice.md`](docs/adr/0004-slab-page-provider-choice.md)：
+    页层/对象层分离、slab 页后端选择和对象元数据/空 slab 策略的决策。
+14. [`docs/stage4-contract.md`](docs/stage4-contract.md)：阶段 4 的 API、size
+    class、指针校验、页后端选择、测试矩阵和限制。
+15. [`docs/stage-logs/stage4-slab.md`](docs/stage-logs/stage4-slab.md)：阶段 4
+    的实现、测试、设计决定和下一步。
 
 ## 参考
 

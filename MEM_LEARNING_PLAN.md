@@ -4,8 +4,8 @@
 > `docs/knowledge-map.md`；需要对照 Avatar 代码时读
 > `docs/avatar-next-mm-reading.md`。**当前代码和测试优先于旧文档。**
 >
-> **当前进度：阶段 0、1、2、3 已完成（阶段 2 的 15 项、阶段 3 的 13 项测试
-> 通过）；下一步阶段 4。**
+> **当前进度：阶段 0、1、2、3、4 已完成（阶段 2/3/4 的测试分别通过）；下一步
+> 阶段 5。**
 > **最终目标：阶段 8 内存虚拟化（架构无关的 stage-2/EPT/G-stage 内存侧支持）。**
 >
 > 已确认的方向：mem-lab 独立于 task-lab/kt；实验底座自建；模块名 `km`；模块
@@ -261,6 +261,13 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 
 **不做**：per-CPU 缓存、shrink/reclaim、kmemleak/KASAN 类完整调试设施、NUMA。
 
+**状态**：已完成（2026-12-17）。新增可选对象层 `km_slab`、固定 size class
+16..2048、`km_slab_alloc/free`、大对象 order 回退、空 slab 同步还页、指针/
+立即 double-free 校验；新增 `km_page_provider`，slab 可选 `km_buddy` 或
+`km_pmm` 作为页后端。12 项 `slab.*` 测试通过；底座保留 PA 0。契约见
+`docs/stage4-contract.md`，实现/限制见 `docs/stage-logs/stage4-slab.md`，
+分层选择见 `docs/adr/0004-slab-page-provider-choice.md`。
+
 ### 阶段 5：并发与 per-CPU
 
 **先升级底座，再做并发语义**：
@@ -500,6 +507,17 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
   - metadata arena 扩为 256 KiB；`test-buddy` 已纳入 `test-all`；
   - 契约/实现/限制见 [阶段 3 契约](docs/stage3-contract.md) 与
     [阶段 3 日志](docs/stage-logs/stage3-buddy.md)。
+- **阶段 4（slab/kmalloc）**：
+  - 新增可选对象层 `km_slab`，提供 `kmalloc` 风格的 `km_slab_alloc/free`；
+  - 固定 class 16..2048、arena 元数据、位图 + freelist；空 slab 同步还页；
+  - 大对象按 order 回退页后端，记录槽带 freed tombstone；
+  - 释放通过扫描元数据校验，拒绝内部指针/未归属指针/立即 double free；
+  - 新增 `km_page_provider`，slab 可选 buddy 或 bitmap 作为页后端；
+  - 12 项 `slab.*` 测试（含 OOM、随机压力、双页后端）通过；
+  - `/boot` 保留 PA 0，避免对象地址为 NULL；`test-slab` 已纳入 `test-all`；
+  - 文档见 [阶段 4 契约](docs/stage4-contract.md)、
+    [阶段 4 日志](docs/stage-logs/stage4-slab.md) 和
+    [ADR 0004](docs/adr/0004-slab-page-provider-choice.md)。
 - 用户补充要求（架构无关、内存虚拟化终极目标）已写入 ADR 0002；页大小可配置，
   内存虚拟化范围/阶段 8 设计见
   [内存虚拟化](docs/memory-virtualization.md)（范围已确认：只做内存抽象，
@@ -507,9 +525,9 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 
 **下一步**：
 
-1. 学习者审查阶段 2/3 实现（`kernel/memmap.c`、`kernel/pmm.c`、
-   `kernel/buddy.c`、测试和阶段日志）；
-2. AI 编写阶段 4（slab/kmalloc）契约/测试并实现，学习者审查；
+1. 学习者审查阶段 2/3/4 实现（`kernel/memmap.c`、`kernel/pmm.c`、
+   `kernel/buddy.c`、`kernel/slab.c`、测试和阶段日志）；
+2. AI 编写阶段 5（并发与 per-CPU）的契约/测试并实现，学习者审查；
 3. 阶段 6 开始前确认页表后端边界；阶段 8 开始前确认后端位置、真实后端和验证
    架构。
 
@@ -520,12 +538,15 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 - [独立模块 ADR](docs/adr/0001-standalone-module.md)
 - [架构无关与内存虚拟化 ADR](docs/adr/0002-arch-independent-memory-virtualization.md)
 - [buddy order 分配器 ADR](docs/adr/0003-buddy-order-allocator.md)
+- [slab 页后端选择 ADR](docs/adr/0004-slab-page-provider-choice.md)
 - [内存虚拟化设计与知识地图](docs/memory-virtualization.md)
 - [底座设计提案](docs/base-design.md)
 - [阶段 2 契约](docs/stage2-contract.md)
 - [阶段 2 日志](docs/stage-logs/stage2-memmap-pmm.md)
 - [阶段 3 契约](docs/stage3-contract.md)
 - [阶段 3 日志](docs/stage-logs/stage3-buddy.md)
+- [阶段 4 契约](docs/stage4-contract.md)
+- [阶段 4 日志](docs/stage-logs/stage4-slab.md)
 - avatar-next 本地源码（相对路径 `../avatar-next/`）：
   - `include/mm/pmm.h`、`kernel/mm/pmm.c`
   - `include/mm/kmalloc.h`、`kernel/mm/kmalloc.c`

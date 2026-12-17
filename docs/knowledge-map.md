@@ -313,6 +313,12 @@ cache 创建
 - 大对象是否回退到页分配器，以及 `kfree` 如何识别；
 - 对齐、清零、构造/析构、debug 元数据放哪。
 
+> mem-lab 阶段 4 的选择：固定的 16..2048 字节 class；slab 元数据（描述符、
+> 每对象位图、freelist 后继数组）在宿主 arena 中；empty slab 立即归还页
+> 后端；大对象按 order 回退；slab 通过 `km_page_provider` 选择 buddy 或
+> bitmap 作为页后端。见 [阶段 4 契约](stage4-contract.md) 和
+> [ADR 0004](adr/0004-slab-page-provider-choice.md)。
+
 ### 4.3 元数据位置与 `kfree` 的难点
 
 - **对象内嵌 header**：avatar-next `kmalloc` 在页首放 16 字节 header

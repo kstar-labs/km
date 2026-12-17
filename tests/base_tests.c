@@ -122,6 +122,7 @@ static bool test_reserved_ranges(void)
     }
 
     TEST_CHECK(kernel_reserved, "kernel image is not recorded as reserved");
+    TEST_CHECK(boot_reserved_has("null-page"), "null page is not recorded as reserved");
     TEST_CHECK(boot_reserved_has("boot-info"), "boot info page is not recorded as reserved");
     if (g_boot_info.map_source != NULL && strcmp(g_boot_info.map_source, "multiboot-mmap") == 0)
         TEST_CHECK(boot_reserved_has("boot-mmap"), "mmap array is not recorded as reserved");

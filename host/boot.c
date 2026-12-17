@@ -217,6 +217,7 @@ void boot_parse(uint32_t magic, uint64_t info_phys)
     g_boot_info.arena_size = BOOT_ARENA_SIZE;
     g_boot_info.arena_phys = km_host_virt_to_phys(g_boot_arena);
 
+    boot_reserve_pages(0, KM_PAGE_SIZE, "null-page");
     boot_reserve_pages(g_boot_info.kernel_start_phys,
                        g_boot_info.kernel_end_phys - g_boot_info.kernel_start_phys,
                        "kernel-image");
