@@ -44,7 +44,7 @@ struct km_pmm_reserved {
  *   - 初始化时就要预留的区间（例如内核映像、boot 信息、元数据 arena）；
  *   - reserved_count > 0 时 reserved 必须非 NULL；
  *   - 合并后的完整区间必须全部落在 managed 页内；否则 KM_ERR_RANGE；
- *   - 重叠的保留区允许，唯一页只计一次；每个非空条目占一个记录槽；
+ *   - 重叠的保留区允许，唯一页只计一次；每个条目必须 start < end，并占一个记录槽；
  *   - 调用者数组只需在 km_pmm_init() 调用期间有效；tag 指向的字符串必须是
  *     静态生命周期。
  * reserved_capacity：

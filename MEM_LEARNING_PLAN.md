@@ -4,13 +4,13 @@
 > `docs/knowledge-map.md`；需要对照 Avatar 代码时读
 > `docs/avatar-next-mm-reading.md`。**当前代码和测试优先于旧文档。**
 >
-> **当前进度：阶段 0（知识地图）与阶段 1（独立底座 v0）已完成；阶段 2 进行中**
-> （契约/测试骨架/桩已落盘，核心待学习者实现）。
+> **当前进度：阶段 0、1、2 已完成（阶段 2 的 15 项测试通过）；下一步阶段 3。**
 > **最终目标：阶段 8 内存虚拟化（架构无关的 stage-2/EPT/G-stage 内存侧支持）。**
 >
 > 已确认的方向：mem-lab 独立于 task-lab/kt；实验底座自建；模块名 `km`；模块
-> **架构无关**；**只做内存抽象，不做 VMM/vCPU**；核心代码由学习者自己写，
-> AI 负责知识地图、契约、测试、审查和对照分析。
+> **架构无关**；**只做内存抽象，不做 VMM/vCPU**。协作方式：原学习模式由学习者
+> 写核心、AI 审查；**2026-12-17 用户明确阶段 2 起由 AI 写实现、学习者审查/验收**
+> （学习模式可随时切回）。
 
 ## 0. 一句话目标
 
@@ -210,9 +210,9 @@ boot 信息、元数据 arena、模块配置要求的区间；输出可管理的
 
 **不做**：buddy/order、slab、SMP、per-CPU、回收。
 
-**状态**：契约与测试骨架已落盘（2026-12-17），核心待实现；契约摘要和 API
-评审点见 `docs/stage2-contract.md`。当前 `make test-pmm` 预期以
-`KM_ERR_UNIMPLEMENTED` 失败。
+**状态**：已完成（2026-12-17）。`kernel/memmap.c`、`kernel/pmm.c` 已实现，
+15 项 `make test-pmm` 通过；实现、失败和限制见
+`docs/stage-logs/stage2-memmap-pmm.md`。
 
 ### 阶段 3：buddy 物理页分配器
 
@@ -400,6 +400,9 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 - **AI 不代写核心**，除非你明确说“这阶段参考实现由 AI 写，我来审查”。原计划里
   switch/调度器/锁由学习者先写的原则，在这里对应为：分配器记账、拆分合并、
   freelist、页表回滚、并发保护由你写。
+- **协作更新（2026-12-17）**：用户明确“你写实现 我看就行”。阶段 2 起由 AI 写
+  核心实现，学习者负责审查/验收；上述“学习者先写”的模式保留为可切换选项，
+  只要用户要求就切回。
 
 ### 6.2 每个阶段的流程
 
@@ -468,37 +471,31 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 
 **已完成**：
 
-- **阶段 0**：读 task-lab/avatar-next；产出知识地图、阅读指南、独立模块 ADR；
-  确认“独立底座、不绑定 kt、你写核心、AI 审查/测试”的方向。
-- **2026-12-17 补充要求**：模块必须架构无关；最终阶段（阶段 8）支持内存
-  虚拟化。已记录在 ADR 0002，新增
-  [内存虚拟化设计](docs/memory-virtualization.md)；页大小改为可配置
-  （`KM_CONFIG_PAGE_SHIFT`），并加入 `make check-core-independence`。
-- **2026-12-17 范围确认**：模块只做内存抽象，不做 VMM/vCPU/VM-exit/设备模拟；
-  阶段 8 只提供内存虚拟化的内存侧能力。
-- **阶段 2 开始**：公共错误码、memmap 归一化、PMM 契约、测试骨架和未实现桩
-  已落盘；`make test-pmm` 当前预期失败，等学习者实现 `kernel/memmap.c` 与
-  `kernel/pmm.c`。契约见 `docs/stage2-contract.md`。
-- **阶段 1（底座 v0）**：
-  - x86_64 Multiboot1 启动、恒等映射、串口、IDT 异常、Multiboot 内存地图；
-  - boot info/mmap/cmdline/内核映像的保留候选；64 KiB 静态元数据 arena；
-  - `km` 公共最小头与宿主 port（panic/log/PA↔VA）；
-  - 测试协议（`[PASS]/[FAIL]`、QEMU `isa-debug-exit`、超时）与 harness；
-  - 8 项底座自测，另有 fallback、预期失败、致命异常三个验证目标；
-  - KVM 优先，`/dev/kvm` 打不开时自动回退 TCG（当前沙箱里 KVM 被 EACCES 拒绝，
-    功能验证在 TCG 下完成，KVM 路径未在本机验证通过）；
-  - 没有 task、调度器、SMP、定时器或堆；没有 PMM。
+- **阶段 0**：知识地图、avatar-next 阅读指南、独立模块 ADR；确认独立底座、
+  架构无关、只做内存抽象、最终阶段做内存虚拟化。
+- **阶段 1（底座 v0）**：x86_64 Multiboot1 启动、恒等映射、串口、IDT 异常、
+  Multiboot 内存地图；宿主 port；测试协议与 harness；8 项底座自测加
+  fallback/预期失败/致命异常目标；KVM 优先、TCG 回退。
+- **阶段 2（memmap + bitmap PMM）**：
+  - `km_memmap_normalize()` 与内部迭代器；
+  - arena 元数据、字节位图、初始/运行时保留区、显式错误语义；
+  - `km_pmm_alloc_pages`（低地址 first-fit）、`km_pmm_free_pages`、统计；
+  - 15 项 `pmm.*` 测试（含固定 seed stress 和真实 boot map 集成）全部通过；
+  - `test-pmm` 已纳入 `test-all`；实现限制和过程见
+    [阶段 2 日志](docs/stage-logs/stage2-memmap-pmm.md)；
+  - `test-all`、`check-core-independence` 通过；KVM 在当前沙箱仍被 EACCES
+    拒绝，功能验证在 TCG 下完成，KVM 路径未在本环境验证通过。
+- 用户补充要求（架构无关、内存虚拟化终极目标）已写入 ADR 0002；页大小可配置，
+  内存虚拟化范围/阶段 8 设计见
+  [内存虚拟化](docs/memory-virtualization.md)（范围已确认：只做内存抽象，
+  不做 VMM/vCPU）。
 
 **下一步**：
 
-1. 你审查阶段 2 契约、公共头和测试（重点：`docs/stage2-contract.md` §7 的 API
-   评审点、错误优先级、arena/实例模型）；先确认或提出修改。
-2. 实现 `kernel/memmap.c`、`kernel/pmm.c`，不要为了通过测试改弱测试期望。
-3. 跑 `make test-pmm`，再跑 `make test`/`make test-all` 回归；完成后补阶段日志
-   和 tag，并把 `test-pmm` 纳入 `test-all`。
-4. 阶段 6 开始前确认页表后端边界；阶段 8 开始前确认后端位置、真实后端和验证
-   架构（范围已确认：只做内存抽象，不做 VMM；见
-   [内存虚拟化](docs/memory-virtualization.md) §7）。
+1. 学习者审查阶段 2 实现（`kernel/memmap.c`、`kernel/pmm.c`、测试和阶段日志）；
+2. AI 编写阶段 3（buddy）契约/测试并实现，学习者审查；
+3. 阶段 6 开始前确认页表后端边界；阶段 8 开始前确认后端位置、真实后端和验证
+   架构。
 
 ## 10. 参考资料
 
@@ -509,6 +506,7 @@ slab、slab 的获取与归还、大对象回退；`kmalloc`/`kfree` 风格的�
 - [内存虚拟化设计与知识地图](docs/memory-virtualization.md)
 - [底座设计提案](docs/base-design.md)
 - [阶段 2 契约](docs/stage2-contract.md)
+- [阶段 2 日志](docs/stage-logs/stage2-memmap-pmm.md)
 - avatar-next 本地源码（相对路径 `../avatar-next/`）：
   - `include/mm/pmm.h`、`kernel/mm/pmm.c`
   - `include/mm/kmalloc.h`、`kernel/mm/kmalloc.c`

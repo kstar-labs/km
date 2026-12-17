@@ -1,6 +1,6 @@
 # 阶段 2 契约：内存地图 + bitmap 物理页分配器
 
-> 状态：**契约与测试骨架已落盘（2026-12-17），核心实现待学习者完成。**
+> 状态：**已实现（2026-12-17）；15 项阶段 2 测试通过。**
 > 关联：[学习计划](../MEM_LEARNING_PLAN.md)、[知识地图](knowledge-map.md)、
 > [架构无关/内存虚拟化 ADR](adr/0002-arch-independent-memory-virtualization.md)。
 >
@@ -8,9 +8,10 @@
 > [`include/km/status.h`](../include/km/status.h)、
 > [`include/km/memmap.h`](../include/km/memmap.h)、
 > [`include/km/pmm.h`](../include/km/pmm.h) 为准。
-> 核心实现目前是 [`kernel/memmap.c`](../kernel/memmap.c)、
-> [`kernel/pmm.c`](../kernel/pmm.c) 中的桩；测试在
-> [`tests/pmm_tests.c`](../tests/pmm_tests.c)。
+> 核心实现在 [`kernel/memmap.c`](../kernel/memmap.c)、
+> [`kernel/pmm.c`](../kernel/pmm.c)；测试在
+> [`tests/pmm_tests.c`](../tests/pmm_tests.c)；过程记录见
+> [阶段 2 日志](stage-logs/stage2-memmap-pmm.md)。
 
 ## 1. 范围
 
@@ -52,10 +53,10 @@ km_status_t km_pmm_get_stats(const struct km_pmm *pmm, struct km_pmm_stats *out)
 
 ```sh
 make
-make test-pmm    # 当前预期全部 pmm.* 为 [FAIL]，直到 core 实现完成
+make test-pmm    # 15 项 pmm.* 全部 [PASS]，最终 mem-lab: PASS
 ```
 
-实现完成后，`make test-pmm` 应全部 `[PASS]`，最终 `mem-lab: PASS`。
+`make test-all` 已包含 `test-pmm`。
 
 ## 3. 关键设计决定（待你审查）
 
@@ -125,8 +126,9 @@ PMM 的 `range_count` 和连续分配边界。
 ### 3.7 保留区
 
 - `km_pmm_config.reserved` 在初始化时应用；`km_pmm_reserve()` 支持运行时新增。
-- 区间向外对齐；完整区间必须落在 managed 页内，否则 `KM_ERR_RANGE`。
-- 重叠预留允许，唯一页只计一次；每次成功的非空 reserve 占一个记录槽；
+- 区间向外对齐；完整区间必须落在 managed 页内，否则 `KM_ERR_RANGE`；
+- 初始化条目和运行时 reserve 都要求 `start < end`，空/反转区间是 `KM_ERR_INVALID`。
+- 重叠预留允许，唯一页只计一次；每次成功（含初始化条目）的 reserve 占一个记录槽；
   容量（`reserved_capacity`）不足返回 `KM_ERR_CAPACITY`，即使区间已经全部保留；
 - 覆盖已分配页返回 `KM_ERR_BUSY`；失败不改变状态、不消耗容量；
 - 没有 unreserve；保留页到实例生命周期结束都保持保留。tag 是静态字符串指针，
@@ -146,7 +148,7 @@ PMM 的 `range_count` 和连续分配边界。
 |---|---|
 | `pmm.memmap-normalize` | 乱序/重叠/相邻/非对齐区间、向内对齐、容量不足、反转区间、空输入 |
 | `pmm.metadata-size` | 所需大小、指定大小初始化、初始统计、范围数/记录数 |
-| `pmm.init-errors` | NULL、容量不足、未对齐 arena、失败清空 state、非法配置/无可用页/保留区越界 |
+| `pmm.init-errors` | NULL、容量不足、未对齐 arena、失败清空 state、非法配置/无可用页/保留区越界/空保留条目 |
 | `pmm.basic-alloc-free` | 单页/多页/整段分配、对齐、非重叠、NOMEM、失败不改 out、零页/溢出 |
 | `pmm.raw-map` | PMM 内部归一化、跨空洞不可分配/不可释放 |
 | `pmm.reserved-exclusion` | 初始保留页不被分配、保留页释放被拒绝、碎片场景 |
@@ -163,28 +165,32 @@ PMM 的 `range_count` 和连续分配边界。
 测试使用小型合成地图，OOM 不依赖耗尽真实 256 MiB。保留页/跨空洞/统计
 不变量都通过公共 API 验证，不读取 PMM 内部字段。
 
-## 5. 你实现时要改的文件
+## 5. 实现落点（已完成）
 
-- `kernel/memmap.c`：替换桩，实现归一化；
-- `kernel/pmm.c`：替换桩，实现元数据布局、归一化、bitmap、保留表、分配/释放、
-  统计；
-- 不要改公共头/测试期望去迁就实现。若发现契约或测试需要调整，先提出来，
-  更新头文件/文档/测试并说明原因；
-- 建议实现顺序：`km_memmap_normalize` → 元数据大小与 init → 单页/多页
-  alloc/free → reserve → 真实 boot map 集成；
-- 实现后先跑 `make test-pmm`，再跑 `make test`/`make test-all` 回归。
+- `kernel/memmap.c`：`km_memmap_normalize()` 和内部迭代器；不分配临时数组，
+  用扫描方式选下一个合并组，支持输出容量小于 raw_count 但足够容纳最终结果；
+- `kernel/pmm.c`：元数据规划、arena 布局、归一化范围表、used/reserved 双位图、
+  保留记录表、分配/释放/统计；`km_memmap_iter` 由 memmap.c 与 pmm.c 共用，
+  避免两份归一化算法漂移；
+- 元数据布局（arena，16 字节对齐）：
+  `state | 归一化范围表 | used bitmap | reserved bitmap | 保留记录表`；
+- 分配策略：**低地址优先 first-fit**，没有 alloc_hint；一次分配不能跨越归一化
+  范围。复杂度主要取决于搜索扫描的页数，后续 buddy/slab 阶段再优化；
+- 初始化时传入的保留区条目要求 `start < end`（否则 `KM_ERR_INVALID`），并和运行时
+  reserve 共用记录表/容量；
+- 构建新增 `-fno-strict-aliasing`：调用者的 arena 是字节缓冲，内部按结构体
+  布局使用它。
 
-## 6. 实现完成后需要补充的记录
+## 6. 实现记录与限制
 
-- PMM 分配的搜索策略（first-fit/next-fit/hint）和复杂度；
-- 元数据布局（bitmap、range 数组、保留表、实例状态在 arena 中的位置）；
-- “free 不记录分配大小、子区间释放属于调用者违约”的限制；
-- 已知限制（无锁、单核、无 unreserve、无分配清零、无 hotplug）；
-- 阶段日志（实现、失败、测试、未解决项）和 tag。
+- `make test-pmm`：15 passed；`make test-all`：全部通过；
+- 已知限制（阶段 2 契约范围内）：单核无锁、无 unreserve、无 hotplug、不记录
+  分配大小、不清零页内容、first-fit 无 hint、无内存热插拔/收缩；
+- 测试夹具修复：`pmm.raw-map` 原本漏了 `[A+4P,A+5P)`，导致期望 6 页而实际只有
+  5 页；补上区间后与“归一化后为 [A+P,A+5P) + [A+20P,A+22P)，6 页”的预期一致；
+- 完整实现、失败和验证记录见 [阶段 2 日志](stage-logs/stage2-memmap-pmm.md)。
 
-## 7. API 评审点
-
-这些是写测试时采用的设计选择；如你有不同意见，请在**实现前**确认/调整：
+## 7. 已采用的 API 决策
 
 1. PMM 接收 raw usable 区间并内部归一化，同时公开 `km_memmap_normalize()`；
 2. 实例用 `struct km_pmm { void *state; }` + arena，而不是把内部字段暴露给调用者；

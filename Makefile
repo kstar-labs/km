@@ -29,6 +29,7 @@ TEST_TIMEOUT     ?= 10
 
 CFLAGS  := -std=gnu11 -O2 -g -Wall -Wextra -Werror
 CFLAGS  += -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns
+CFLAGS  += -fno-strict-aliasing
 CFLAGS  += -fno-stack-protector -fno-stack-clash-protection -fno-common
 CFLAGS  += -fno-pic -fno-pie -mcmodel=small -mno-red-zone
 CFLAGS  += -mno-mmx -mno-sse -mno-sse2 -mno-80387
@@ -160,8 +161,7 @@ check-core-independence:
 		echo "check-core-independence: forbidden architecture/base include"; exit 1; \
 	else echo "check-core-independence: OK"; fi
 
-# 阶段 2 目标。核心还是 kernel/memmap.c、kernel/pmm.c 中的桩，因此当前会失败；
-# 学习者实现后，这个目标应通过，再把 test-pmm 加进 test-all。
+# 阶段 2：内存地图 + bitmap PMM 自测。
 test-pmm: check-core-independence $(KERNEL_BIN)
 	python3 tests/qemu_harness.py \
 		--qemu "$(QEMU)" --kernel "$(KERNEL_BIN)" \
@@ -195,6 +195,7 @@ test-all: check-core-independence
 	@$(MAKE) --no-print-directory test-fallback
 	@$(MAKE) --no-print-directory test-negative
 	@$(MAKE) --no-print-directory test-exception
+	@$(MAKE) --no-print-directory test-pmm
 
 -include $(DEPS)
 

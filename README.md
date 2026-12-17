@@ -5,9 +5,9 @@ Kernel 内存管理学习与实验项目。目标是把物理页分配、slab、
 提供给其它裸机内核使用。最后阶段（阶段 8）支持**内存虚拟化**：为
 stage-2/EPT/NPT/G-stage 提供内存侧支持。**模块只做内存抽象，不做 VMM/vCPU**。
 
-本项目**不依赖** `task-lab`/`kt`，也没有任务和调度器；实验底座自建，核心由学习
-者实现，AI 提供知识地图、契约、测试、审查和对照分析。学习路线与协作规则见
-[`MEM_LEARNING_PLAN.md`](MEM_LEARNING_PLAN.md)。
+本项目**不依赖** `task-lab`/`kt`，也没有任务和调度器；实验底座自建。协作方式：
+阶段 2 起由 AI 写实现、学习者审查/验收（原“学习者写、AI 审”的学习模式可切回）。
+学习路线与协作规则见 [`MEM_LEARNING_PLAN.md`](MEM_LEARNING_PLAN.md)。
 
 ## 当前状态（2026-12-17）
 
@@ -20,10 +20,11 @@ stage-2/EPT/NPT/G-stage 提供内存侧支持。**模块只做内存抽象，不
   - QEMU `isa-debug-exit` 测试退出、超时与结果判定；
   - `km` 公共边界最小头和宿主 port（panic/log/物理虚拟转换）；
   - 没有任何 task、调度器、SMP、定时器或堆分配器。
-- **阶段 2（进行中）**：内存地图 + bitmap PMM 的公共契约、公共头、测试骨架和
-  未实现桩已落盘；核心实现待学习者完成。`make test-pmm` 现在按设计以
-  `KM_ERR_UNIMPLEMENTED` 失败，实现完成后应全部 `[PASS]`。
-- **还没有 PMM/slab/页表核心实现**；阶段 2 的核心 API 契约已经存在。
+- **阶段 2（已完成）**：内存地图归一化与 bitmap PMM 已实现；15 项阶段 2 测试
+  全部通过，`test-pmm` 已纳入 `test-all`。契约、实现和限制见
+  [docs/stage2-contract.md](docs/stage2-contract.md) 与
+  [docs/stage-logs/stage2-memmap-pmm.md](docs/stage-logs/stage2-memmap-pmm.md)。
+- 下一步是阶段 3（buddy）；slab/页表/内存虚拟化尚未实现。
 - 架构无关约束已记录在 [ADR 0002](docs/adr/0002-arch-independent-memory-virtualization.md)；
   页大小改为可配置（`KM_CONFIG_PAGE_SHIFT`），并加入核心 include 边界检查。
 - 内存虚拟化是最终目标，初步范围/设计见
@@ -42,8 +43,8 @@ make test             # 正常路径：Multiboot mmap
 make test-fallback    # 强制 mem_upper 回退地图
 make test-negative    # 故意失败，验证失败路径与 harness
 make test-exception   # 触发 #UD，验证异常现场和 panic
-make test-all         # 先检查核心不依赖架构/底座头，再运行以上四个测试
-make test-pmm         # 阶段 2 测试（当前预期失败，核心实现后应通过）
+make test-all         # 先检查核心边界，再运行全部测试（含阶段 2）
+make test-pmm         # 阶段 2：15 项内存地图 + bitmap PMM 测试
 make check-core-independence  # 只做核心 include 边界检查
 make clean
 ```
@@ -118,6 +119,8 @@ tests/                    测试入口、测试协议与 QEMU harness
    测试矩阵和待确认的设计选择。
 8. [`docs/adr/0002-arch-independent-memory-virtualization.md`](docs/adr/0002-arch-independent-memory-virtualization.md)：
    架构无关、页大小配置和内存虚拟化最终阶段的目标决策。
+9. [`docs/stage-logs/stage2-memmap-pmm.md`](docs/stage-logs/stage2-memmap-pmm.md)：
+   阶段 2 的实现、测试、问题和当前限制。
 
 ## 参考
 

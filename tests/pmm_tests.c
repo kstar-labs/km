@@ -238,6 +238,21 @@ static bool test_pmm_init_errors(void)
         status = km_pmm_metadata_size(&bad_reserved, &required);
         TEST_CHECK(status == KM_ERR_RANGE, "reserved outside managed was not rejected");
     }
+
+    {
+        const struct km_mem_range two_pages[] = { { A, A + 2U * P } };
+        const struct km_pmm_reserved empty_reserved[] = { { A, A, "empty" } };
+        const struct km_pmm_config empty_config = {
+            .usable = two_pages,
+            .usable_count = 1,
+            .reserved = empty_reserved,
+            .reserved_count = 1,
+            .reserved_capacity = 1,
+        };
+
+        status = km_pmm_metadata_size(&empty_config, &required);
+        TEST_CHECK(status == KM_ERR_INVALID, "empty initial reserved range was not rejected");
+    }
     return true;
 }
 
@@ -320,6 +335,7 @@ static bool test_pmm_raw_map(void)
         { A + 1U, A + 2U * P + 100U },
         { A + 2U * P, A + 3U * P },
         { A + 2U * P + 100U, A + 5U * P - 100U },
+        { A + 4U * P, A + 5U * P },
         { A, A + 1U },
         { A + 10U * P + 1U, A + 11U * P - 1U },
     };
