@@ -30,6 +30,7 @@ QEMU_CPU         ?= $(if $(filter kvm,$(QEMU_ACCEL)),host,max)
 
 CC               := gcc
 AR               := ar
+KTYPES_INCLUDE   ?= ../ktypes/include
 BUILD_DIR        := build
 OBJ_DIR          := $(BUILD_DIR)/obj
 KERNEL_ELF       := $(BUILD_DIR)/kernel.elf
@@ -43,8 +44,9 @@ CFLAGS  += -fno-stack-protector -fno-stack-clash-protection -fno-common
 CFLAGS  += -fno-pic -fno-pie -mcmodel=small -mno-red-zone
 CFLAGS  += -mno-mmx -mno-sse -mno-sse2 -mno-80387
 CFLAGS  += -fno-asynchronous-unwind-tables -fno-unwind-tables
-CFLAGS  += -U_FORTIFY_SOURCE -nostdinc -Iinclude
+CFLAGS  += -U_FORTIFY_SOURCE -nostdinc -Iinclude -I$(KTYPES_INCLUDE)
 CFLAGS  += -MMD -MP
+export KTYPES_INCLUDE
 
 LDFLAGS := -nostdlib -nostartfiles -nodefaultlibs -no-pie
 LDFLAGS += -Wl,-T,arch/x86_64/link.ld

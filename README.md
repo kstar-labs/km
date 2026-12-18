@@ -5,7 +5,8 @@ Kernel 内存管理学习与实验项目。目标是把物理页分配、slab、
 提供给其它裸机内核使用。最后阶段（阶段 8）支持**内存虚拟化**：为
 stage-2/EPT/NPT/G-stage 提供内存侧支持。**模块只做内存抽象，不做 VMM/vCPU**。
 
-本项目**不依赖** `task-lab`/`kt`，也没有任务和调度器；实验底座自建。协作方式：
+本项目**不依赖** `task-lab`/`kt`，也没有任务和调度器；基础类型来自独立的
+`ktypes` 包，实验底座自建。协作方式：
 阶段 2 起由 AI 写实现、学习者审查/验收（原“学习者写、AI 审”的学习模式可切回）。
 学习路线与协作规则见 [`MEM_LEARNING_PLAN.md`](MEM_LEARNING_PLAN.md)。
 
@@ -14,7 +15,8 @@ stage-2/EPT/NPT/G-stage 提供内存侧支持。**模块只做内存抽象，不
 当前发布版本 `km` **0.3.0**（tag `km-0.3.0`）；`km-0.1.0` 是首个 STB 发布，
 0.2.0 增加了可选的 `km_page_cache` 层；0.3.0 增加了 `km_mmu_ops` 激活/TLB 接口、
 `km_pgtable_update_page` 的 BBM 更新路径和 `km_vmalloc`，并完成阶段 6。
-最新 STB 单头已发布到 `task_lab_demo/kt-demo/host/include/km.h`。
+当前 STB 单头由 `task_lab_demo/kt-demo` 的 kpm workspace 管理，vendor 路径为
+`vendor/kpm/km/include/km.h`；`kpackage.toml` 声明依赖 `ktypes`。
 
 - 阶段 0（知识地图、学习路线、avatar-next 阅读指南、独立模块 ADR）已完成。
 - 阶段 1（独立实验底座 v0）已完成并通过自测：
@@ -112,8 +114,10 @@ stage-2/EPT/NPT/G-stage 提供内存侧支持。**模块只做内存抽象，不
 
 ## 快速开始
 
-要求：`gcc`、`qemu-system-x86_64`、`python3`。`make test` 会优先尝试 KVM；如果
-`/dev/kvm` 打不开（沙箱/CI）会自动回退到 TCG。
+要求：`gcc`、`qemu-system-x86_64`、`python3`。核心公共头依赖并排的
+`../ktypes/include/ktypes.h`；Makefile 默认设置 `KTYPES_INCLUDE` 为该目录，可用
+同名 make 变量或环境变量覆盖。`make test` 会优先尝试 KVM；如果 `/dev/kvm`
+打不开（沙箱/CI）会自动回退到 TCG。
 
 ```sh
 make                  # 构建 build/kernel.bin
@@ -178,8 +182,9 @@ make check-single-header  # 最小 host stub + -nostdinc 独立编译/链接
   翻译单元只包含 `km.h`；
 - 跨源同名 file-local static 函数由生成器在单 TU 内用私有宏重命名，源文件
   模块化构建不受影响；
-- km 仍只依赖四个内存 host port：`km_host_panic`、`km_host_log`、
-  `km_host_phys_to_virt`、`km_host_virt_to_phys`；不包含 CPU 锁/IRQ/scheduler；
+- km 的基础类型来自 `ktypes.h`（外部依赖）；除 ktypes 外只依赖四个内存 host
+  port：`km_host_panic`、`km_host_log`、`km_host_phys_to_virt`、
+  `km_host_virt_to_phys`；不包含 CPU 锁/IRQ/scheduler；
 - `km_mmu_ops` 和 `km_vmalloc` 都是可选接口，不增加必需 host port；TLB/IPI/锁
   由宿主提供；
 - `km_page_cache` 是显式、调用者同步的页缓存：快路径只要求 cache lock，慢路径
@@ -187,9 +192,9 @@ make check-single-header  # 最小 host stub + -nostdinc 独立编译/链接
 - 实际使用示例在
   [`task_lab_demo/kt-demo`](../task_lab_demo/kt-demo/README.md)：4/8 CPU 任务用
   per-CPU 页缓存，包含远端释放、满/空 cache 和 OOM 回收；
-- 迭代流程：mem-lab 修改 → `make single-header`/`check-single-header` → 覆盖
-  demo 的 `host/include/km.h` → demo 跑通 → 再提交/发布。更详细流程见
-  [阶段 5 契约](docs/stage5-contract.md)。
+- 迭代流程：mem-lab 修改 → `make single-header`/`check-single-header` → 提交 →
+  在 kt-demo 执行 `kpm sync --update` → `kpm doctor`/`kpm build` 验证。不要直接
+  改 vendor 输出。更详细流程见 [阶段 5 契约](docs/stage5-contract.md)。
 
 ## 目录
 

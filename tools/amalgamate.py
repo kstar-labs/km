@@ -29,6 +29,7 @@ DEFAULT_OUTPUT = ROOT / "build" / "single-header" / "km.h"
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s+([<"])([^>"]+)[>"]')
 ANY_INCLUDE_RE = re.compile(r"^\s*#\s*include\b")
 OUTER_GUARD = "KM_SINGLE_HEADER_H"
+EXTERNAL_INCLUDES = {"ktypes.h"}
 STATIC_FUNC_RE = re.compile(
     r"^\s*static\s+(?:inline\s+)?(?:const\s+)?[A-Za-z_][\w\s\*]*?\b"
     r"([A-Za-z_]\w*)\s*\(",
@@ -60,7 +61,13 @@ def resolve_include(
     target: str,
     delimiter: str,
     headers: set[Path],
-) -> Path:
+) -> Optional[Path]:
+    if target in EXTERNAL_INCLUDES:
+        if delimiter != '"':
+            raise AmalgamateError(
+                f"{rel(current)}: external dependency must use quotes: {target!r}"
+            )
+        return None
     if delimiter != '"':
         raise AmalgamateError(f"{rel(current)}: non-local include <{target}> is not allowed")
     if target.startswith("km/"):
@@ -80,7 +87,9 @@ def parse_includes(path: Path, headers: set[Path]) -> list[Path]:
     for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         match = INCLUDE_RE.match(line)
         if match:
-            dependencies.append(resolve_include(path, match.group(2), match.group(1), headers))
+            dependency = resolve_include(path, match.group(2), match.group(1), headers)
+            if dependency is not None:
+                dependencies.append(dependency)
         elif ANY_INCLUDE_RE.match(line):
             raise AmalgamateError(f"{rel(path)}:{line_no}: unsupported include form")
     return dependencies
@@ -120,7 +129,16 @@ def topo_sort(files: list[Path], dependencies: dict[Path, list[Path]]) -> list[P
 def strip_includes(path: Path) -> str:
     lines: list[str] = []
     for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        if INCLUDE_RE.match(line):
+        match = INCLUDE_RE.match(line)
+        if match:
+            delimiter, target = match.group(1), match.group(2)
+            if target in EXTERNAL_INCLUDES and delimiter == '"':
+                lines.append(line)
+                continue
+            if target in EXTERNAL_INCLUDES:
+                raise AmalgamateError(
+                    f"{rel(path)}:{line_no}: external dependency must use quotes"
+                )
             continue
         if ANY_INCLUDE_RE.match(line):
             raise AmalgamateError(f"{rel(path)}:{line_no}: unsupported include form")
@@ -159,6 +177,9 @@ def preamble(public_count: int, internal_count: int, source_count: int) -> str:
         " *     #include \"km.h\"",
         " *   In every other translation unit:",
         " *     #include \"km.h\"",
+        " *",
+        " * This header depends on ktypes.h for its base types; include the",
+        " * ktypes include directory on the compiler search path.",
         " *",
         " * km is an architecture-independent memory module. It does not depend on",
         " * kt or any scheduler. The host provides km_host_panic(), km_host_log(),",
@@ -278,8 +299,15 @@ def generate() -> tuple[str, int, int, int]:
     parts.append(f"#endif /* {OUTER_GUARD} */\n")
 
     text = "\n".join(parts)
-    if any(ANY_INCLUDE_RE.match(line) for line in text.splitlines()):
-        raise AmalgamateError("generated header still contains an active #include")
+    for line in text.splitlines():
+        if not ANY_INCLUDE_RE.match(line):
+            continue
+        match = INCLUDE_RE.match(line)
+        if (match is None or match.group(1) != '"' or
+                match.group(2) not in EXTERNAL_INCLUDES):
+            raise AmalgamateError(
+                "generated header still contains an unexpected active #include"
+            )
     return text, len(public_order), len(internal_order), len(sources)
 
 

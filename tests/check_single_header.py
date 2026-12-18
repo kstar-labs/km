@@ -18,6 +18,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HEADER = ROOT / "build" / "single-header" / "km.h"
+
+
+def ktypes_include() -> Path:
+    raw = os.environ.get("KTYPES_INCLUDE")
+    path = Path(raw) if raw else ROOT.parent / "ktypes" / "include"
+    if not path.is_absolute():
+        path = ROOT / path
+    return path.resolve()
+
+
+KTYPES_INCLUDE = ktypes_include()
 STUB = ROOT / "tests" / "minimal_host_stub.c"
 ENTRY = ROOT / "tests" / "link_entry.c"
 
@@ -75,17 +86,19 @@ def main() -> int:
         )
 
         include = f"-I{HEADER.parent}"
+        ktypes = f"-I{KTYPES_INCLUDE}"
+        common = [*COMPILE_FLAGS, include, ktypes]
         impl_object = tmp_path / "impl.o"
-        run([compiler(), *COMPILE_FLAGS, include, "-c", str(impl_source), "-o", str(impl_object)])
+        run([compiler(), *common, "-c", str(impl_source), "-o", str(impl_object)])
 
         stub_object = tmp_path / "stub.o"
-        run([compiler(), *COMPILE_FLAGS, include, "-c", str(STUB), "-o", str(stub_object)])
+        run([compiler(), *common, "-c", str(STUB), "-o", str(stub_object)])
 
         decl_object = tmp_path / "decl.o"
-        run([compiler(), *COMPILE_FLAGS, include, "-c", str(decl_source), "-o", str(decl_object)])
+        run([compiler(), *common, "-c", str(decl_source), "-o", str(decl_object)])
 
         entry_object = tmp_path / "entry.o"
-        run([compiler(), *COMPILE_FLAGS, include, "-c", str(ENTRY), "-o", str(entry_object)])
+        run([compiler(), *common, "-c", str(ENTRY), "-o", str(entry_object)])
 
         run(
             [
