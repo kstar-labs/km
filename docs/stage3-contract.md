@@ -1,7 +1,7 @@
 # 阶段 3 契约：order 物理页分配器（buddy）
 
 > 状态：**已实现（2026-12-17）；13 项阶段 3 测试通过。**
-> 关联：[学习计划](../MEM_LEARNING_PLAN.md)、
+> 关联：[学习计划](MEM_LEARNING_PLAN.md)、
 > [阶段 2 契约](stage2-contract.md)、
 > [阶段 3 ADR](adr/0003-buddy-order-allocator.md)、
 > [架构无关与内存虚拟化 ADR](adr/0002-arch-independent-memory-virtualization.md)。

@@ -3,7 +3,7 @@
 - 日期：2026-12-17
 - 状态：**完成**（阶段 1）
 - 参与者：学习者、AI
-- 关联：[学习计划](../../MEM_LEARNING_PLAN.md)、[底座设计/实现](../base-design.md)、
+- 关联：[学习计划](../MEM_LEARNING_PLAN.md)、[底座设计/实现](../base-design.md)、
   [独立模块 ADR](../adr/0001-standalone-module.md)
 
 ## 1. 目标

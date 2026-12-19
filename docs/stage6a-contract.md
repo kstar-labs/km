@@ -5,7 +5,7 @@
 > AArch64 stage-2 两种格式和页面粒度 map/unmap；之后 [6c](stage6c-contract.md)、
 > [6d](stage6d-contract.md) 和 [`km_vmalloc`](vmalloc-contract.md) 又完成了
 > 范围/根表、真实激活/TLB/BBM/shootdown 和 vmalloc。
-> 关联：[学习计划](../MEM_LEARNING_PLAN.md)、
+> 关联：[学习计划](MEM_LEARNING_PLAN.md)、
 > [阶段 6 ADR](adr/0005-page-table-geometry-backends.md)、
 > [内存虚拟化设计](memory-virtualization.md)、
 > [阶段 6a 日志](stage-logs/stage6a-pagewalk.md)、

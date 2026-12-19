@@ -1,7 +1,7 @@
 # 阶段 4 契约：slab/kmalloc 对象分配器
 
 > 状态：**已实现（2026-12-17）；12 项阶段 4 测试通过。**
-> 关联：[学习计划](../MEM_LEARNING_PLAN.md)、
+> 关联：[学习计划](MEM_LEARNING_PLAN.md)、
 > [阶段 3 契约](stage3-contract.md)、
 > [ADR 0004](adr/0004-slab-page-provider-choice.md)、
 > [阶段 4 日志](stage-logs/stage4-slab.md)。

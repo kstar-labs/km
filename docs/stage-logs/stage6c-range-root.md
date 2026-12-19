@@ -2,7 +2,7 @@
 
 - 日期：2026-12-17
 - 状态：**6c 完成（本文为 6c 当时快照）；后续 6d/激活/TLB/vmalloc 已完成**
-- 关联：[学习计划](../../MEM_LEARNING_PLAN.md)、
+- 关联：[学习计划](../MEM_LEARNING_PLAN.md)、
   [阶段 6c 契约](../stage6c-contract.md)、
   [阶段 6c ADR](../adr/0007-range-map-unmap-root-lifecycle.md)
 

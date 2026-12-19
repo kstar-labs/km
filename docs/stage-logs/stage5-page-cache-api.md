@@ -4,7 +4,7 @@
 
 - 日期：2026-12-17
 - 状态：**PMM page-cache API 已实现并接入 demo；per-CPU slab 待做**
-- 关联：[学习计划](../../MEM_LEARNING_PLAN.md)、
+- 关联：[学习计划](../MEM_LEARNING_PLAN.md)、
   [页缓存契约](../page-cache-contract.md)、
   [阶段 5 契约](../stage5-contract.md)、
   [ADR 0010](../adr/0010-explicit-page-cache-layer.md)、

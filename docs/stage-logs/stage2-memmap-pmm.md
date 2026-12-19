@@ -2,7 +2,7 @@
 
 - 日期：2026-12-17
 - 状态：**完成**
-- 关联：[学习计划](../../MEM_LEARNING_PLAN.md)、
+- 关联：[学习计划](../MEM_LEARNING_PLAN.md)、
   [阶段 2 契约](../stage2-contract.md)、
   [架构无关与内存虚拟化 ADR](../adr/0002-arch-independent-memory-virtualization.md)
 

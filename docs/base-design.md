@@ -150,8 +150,8 @@ flag，退回到 `mem_upper` 构造 `[1 MiB, 1 MiB + mem_upper KiB)` 的简单�
 
 ```text
 mem-lab/
-├── MEM_LEARNING_PLAN.md
 ├── docs/
+│   └── MEM_LEARNING_PLAN.md
 ├── include/km/           # 模块公共头（class/接口/host port）
 ├── kernel/               # 模块核心实现
 ├── arch/x86_64/          # 实验底座：boot、异常、CPU、链接脚本

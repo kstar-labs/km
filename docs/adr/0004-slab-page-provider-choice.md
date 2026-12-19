@@ -2,7 +2,7 @@
 
 - 日期：2026-12-17
 - 状态：**采用（阶段 4）**；待学习者审查
-- 关联：[学习计划](../../MEM_LEARNING_PLAN.md)、
+- 关联：[学习计划](../MEM_LEARNING_PLAN.md)、
   [阶段 4 契约](../stage4-contract.md)、
   [阶段 3 ADR](0003-buddy-order-allocator.md)
 

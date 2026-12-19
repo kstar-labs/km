@@ -2,7 +2,7 @@
 
 - 日期：2026-12-17
 - 状态：**采用（阶段 3）**；待学习者审查
-- 关联：[学习计划](../../MEM_LEARNING_PLAN.md)、
+- 关联：[学习计划](../MEM_LEARNING_PLAN.md)、
   [阶段 3 契约](../stage3-contract.md)、
   [独立模块 ADR](0001-standalone-module.md)、
   [架构无关 ADR](0002-arch-independent-memory-virtualization.md)

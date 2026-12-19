@@ -2,7 +2,7 @@
 
 - 日期：2026-12-17
 - 状态：**完成**
-- 关联：[学习计划](../../MEM_LEARNING_PLAN.md)、
+- 关联：[学习计划](../MEM_LEARNING_PLAN.md)、
   [阶段 4 契约](../stage4-contract.md)、
   [阶段 4 ADR](../adr/0004-slab-page-provider-choice.md)
 

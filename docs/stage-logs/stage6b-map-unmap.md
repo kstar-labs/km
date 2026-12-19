@@ -2,7 +2,7 @@
 
 - 日期：2026-12-17
 - 状态：**6b 页面粒度完成；阶段 6 其余部分未完成**
-- 关联：[学习计划](../../MEM_LEARNING_PLAN.md)、
+- 关联：[学习计划](../MEM_LEARNING_PLAN.md)、
   [阶段 6b 契约](../stage6b-contract.md)、
   [阶段 6b ADR](../adr/0006-page-table-page-ops-map-split.md)
 

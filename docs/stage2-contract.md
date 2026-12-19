@@ -1,7 +1,7 @@
 # 阶段 2 契约：内存地图 + bitmap 物理页分配器
 
 > 状态：**已实现（2026-12-17）；15 项阶段 2 测试通过。**
-> 关联：[学习计划](../MEM_LEARNING_PLAN.md)、[知识地图](knowledge-map.md)、
+> 关联：[学习计划](MEM_LEARNING_PLAN.md)、[知识地图](knowledge-map.md)、
 > [架构无关/内存虚拟化 ADR](adr/0002-arch-independent-memory-virtualization.md)。
 >
 > 这份文档是阶段 2 的公共契约摘要；具体逐条规则以

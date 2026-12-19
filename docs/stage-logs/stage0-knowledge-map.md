@@ -3,7 +3,7 @@
 - 日期：2026-12-17
 - 状态：文档阶段完成；代码阶段尚未开始
 - 参与者：学习者、AI
-- 关联：[学习计划](../../MEM_LEARNING_PLAN.md)、[知识地图](../knowledge-map.md)、
+- 关联：[学习计划](../MEM_LEARNING_PLAN.md)、[知识地图](../knowledge-map.md)、
   [avatar-next 阅读指南](../avatar-next-mm-reading.md)、
   [独立模块 ADR](../adr/0001-standalone-module.md)、
   [底座提案](../base-design.md)
@@ -75,7 +75,7 @@
 
 ## 4. 产出
 
-- 主入口 `MEM_LEARNING_PLAN.md`：阶段 0–7、DoD、协作方式、测试协议；
+- 主入口 `docs/MEM_LEARNING_PLAN.md`：阶段 0–7、DoD、协作方式、测试协议；
 - `docs/knowledge-map.md`：按地址空间/账本/页分配器/slab/页表/生命周期/
   并发/失败模式组织，附 20 个 checkpoint；
 - `docs/avatar-next-mm-reading.md`：代码阅读路线、可借鉴/不可照抄清单；

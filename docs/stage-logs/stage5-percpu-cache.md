@@ -4,7 +4,7 @@
 
 - 日期：2026-12-17
 - 状态：**PMM per-CPU 页缓存原型完成；buddy/slab、页表并发、TLB 仍待做**
-- 关联：[学习计划](../../MEM_LEARNING_PLAN.md)、
+- 关联：[学习计划](../MEM_LEARNING_PLAN.md)、
   [阶段 5 契约](../stage5-contract.md)、
   [上一轮日志](stage5-kt-stb-release.md)、
   [ADR 0009](../adr/0009-km-stb-kt-integration.md)

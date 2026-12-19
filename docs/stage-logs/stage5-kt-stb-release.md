@@ -2,7 +2,7 @@
 
 - 日期：2026-12-17
 - 状态：**5-kt-1 完成，5-kt-2 的 PMM 部分完成；阶段 5 其余部分待做**
-- 关联：[学习计划](../../MEM_LEARNING_PLAN.md)、
+- 关联：[学习计划](../MEM_LEARNING_PLAN.md)、
   [阶段 5 契约](../stage5-contract.md)、
   [ADR 0009](../adr/0009-km-stb-kt-integration.md)
 - 后续：demo 文件布局已调整，并实现了 per-CPU 页缓存/远端释放；见

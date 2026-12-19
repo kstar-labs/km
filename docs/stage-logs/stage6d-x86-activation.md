@@ -5,7 +5,7 @@
 - 说明：本文保留 6d-1 当时的实现与计数；最新状态见
   [阶段 6d 契约](../stage6d-contract.md) 和
   [6d-2/3 日志](stage6d-tlb-bbm-shootdown.md)。
-- 关联：[学习计划](../../MEM_LEARNING_PLAN.md)、
+- 关联：[学习计划](../MEM_LEARNING_PLAN.md)、
   [阶段 6d 契约](../stage6d-contract.md)、
   [ADR 0011](../adr/0011-mmu-activation-tlb-ops.md)
 
