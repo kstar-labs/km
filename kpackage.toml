@@ -3,7 +3,7 @@ name = "km"
 version = "0.3.0"
 license = "MIT"
 contract = "km-host-1"
-repository = "https://github.com/pengzechen/mem-lab"
+repository = "https://github.com/kstar-labs/km"
 include = ["include"]
 
 [generate]
