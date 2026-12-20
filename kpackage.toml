@@ -6,6 +6,9 @@ contract = "km-host-1"
 repository = "https://github.com/kstar-labs/km"
 include = ["include"]
 
+[build]
+sources = ["kpm/km_impl.c"]
+
 [generate]
 argv = ["make", "single-header"]
 version = "0.3.0"
